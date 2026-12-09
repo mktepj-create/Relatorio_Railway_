@@ -1,0 +1,45 @@
+{
+  "name": "to-relatorios",
+  "version": "1.0.0",
+  "description": "Plataforma de relatórios de Terapia Ocupacional infantil com IA (Integração Sensorial de Ayres)",
+  "main": "server/index.js",
+  "scripts": {
+    "dev": "node --watch server/index.js",
+    "dev:client": "vite",
+    "build": "vite build",
+    "start": "node server/index.js",
+    "migrate": "node server/db/migrate.js",
+    "test": "node tests/e2e.mjs"
+  },
+  "license": "ISC",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.18.0",
+    "@xmldom/xmldom": "^0.9.12",
+    "bcryptjs": "^3.0.3",
+    "cookie-parser": "^1.4.7",
+    "docx": "^9.16.2",
+    "express": "^4.22.3",
+    "express-rate-limit": "^8.7.5",
+    "helmet": "^8.3.1",
+    "jszip": "^3.10.2",
+    "mammoth": "^1.13.1",
+    "multer": "^2.5.0",
+    "pdfjs-dist": "^4.10.38",
+    "pg": "^8.23.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@fontsource-variable/figtree": "^5.3.1",
+    "@vitejs/plugin-react": "^6.3.1",
+    "lucide-react": "^1.89.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.7",
+    "vite": "^8.4.2"
+  },
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  }
+}
