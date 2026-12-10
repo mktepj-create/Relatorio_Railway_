@@ -45,13 +45,15 @@ function extractText(msg) {
 const anthropicProvider = {
   name: 'anthropic',
   // Resposta estruturada validada por JSON Schema.
-  async json({ system, messages, schema, tier = 'writer', maxTokens = 8000, effort }) {
+  async json({ system, messages, schema, tier = 'writer', maxTokens = 32000, effort }) {
     const model = tier === 'fast' ? config.ai.fastModel : config.ai.writerModel;
     try {
-      const msg = await anthropic().messages.create({
+      // Em streaming: os modelos atuais sempre raciocinam antes de responder (e esse raciocínio conta no
+      // limite de saída), então as respostas podem ser longas; o streaming evita cortes por tempo de conexão.
+      const msg = await anthropic().messages.stream({
         model, max_tokens: maxTokens, system: systemBlocks(system), messages,
         output_config: { format: { type: 'json_schema', schema }, ...(effort && config.ai.useEffort ? { effort } : {}) },
-      });
+      }).finalMessage();
       if (msg.stop_reason === 'refusal') throw new AppError(422, 'A IA não pôde concluir esta solicitação. Reformule o conteúdo e tente novamente.');
       if (msg.stop_reason === 'max_tokens') throw new AppError(502, 'A resposta da IA ficou longa demais e foi interrompida. Tente novamente com menos conteúdo.');
       const text = extractText(msg);
@@ -63,7 +65,7 @@ const anthropicProvider = {
     }
   },
   // Texto livre em streaming (geração do relatório).
-  async stream({ system, messages, tier = 'writer', maxTokens = 16000, effort, onText, signal }) {
+  async stream({ system, messages, tier = 'writer', maxTokens = 64000, effort, onText, signal }) {
     const model = tier === 'fast' ? config.ai.fastModel : config.ai.writerModel;
     try {
       const s = anthropic().messages.stream({
@@ -80,7 +82,7 @@ const anthropicProvider = {
     }
   },
   // Um passo do agente: resposta em streaming que pode conter chamadas de ferramentas.
-  async agentTurn({ system, messages, tools, maxTokens = 2500, onText, signal }) {
+  async agentTurn({ system, messages, tools, maxTokens = 16000, onText, signal }) {
     const model = config.ai.assistantModel;
     try {
       const toolsCached = tools.map((t, i) => (i === tools.length - 1 ? { ...t, cache_control: { type: 'ephemeral' } } : t));
@@ -96,7 +98,7 @@ const anthropicProvider = {
   },
   async ping() {
     const t0 = Date.now();
-    const msg = await anthropic().messages.create({ model: config.ai.fastModel, max_tokens: 16, messages: [{ role: 'user', content: 'Responda apenas: ok' }] })
+    const msg = await anthropic().messages.create({ model: config.ai.fastModel, max_tokens: 2000, messages: [{ role: 'user', content: 'Responda apenas: ok' }] })
       .catch((e) => { throw friendly(e); });
     return { ok: true, model: config.ai.fastModel, ms: Date.now() - t0, reply: extractText(msg).slice(0, 20) };
   },

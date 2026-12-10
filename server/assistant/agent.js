@@ -151,7 +151,7 @@ export async function runAgent({ req, text, conversationId, mode = 'texto', cont
     const dec = streamDecoder(reg.decode);
     let turnText = '';
     const turn = await ai.agentTurn({
-      task: 'assistant', userId: ctx.userId, system, messages, tools, signal, maxTokens: mode === 'voz' ? 1200 : 2500,
+      task: 'assistant', userId: ctx.userId, system, messages, tools, signal, maxTokens: mode === 'voz' ? 8000 : 16000,
       onText: (d) => { turnText += d; const out = dec.push(d); if (out) emit('delta', { text: out }); },
     });
     const tail = dec.flush();

@@ -60,7 +60,7 @@ Instruções:
 <modelo>
 ${annotatedText.slice(0, 120000)}
 </modelo>`;
-  return ai.json({ task: 'template.analyze', userId, tier: 'writer', system: CORE_SYSTEM, schema: TEMPLATE_SCHEMA, maxTokens: 12000,
+  return ai.json({ task: 'template.analyze', userId, tier: 'writer', system: CORE_SYSTEM, schema: TEMPLATE_SCHEMA, maxTokens: 64000,
     messages: [{ role: 'user', content: prompt }] });
 }
 
@@ -106,7 +106,7 @@ ${catalog.map((f) => `${f.key} | ${f.label} | ${f.type}${f.options ? ` | ${f.opt
     if (merged.length && merged[merged.length - 1].role === m.role) merged[merged.length - 1].content += `\n\n${m.content}`;
     else merged.push({ ...m });
   }
-  const out = await ai.json({ task: 'chat', userId, tier: 'fast', system: [CORE_SYSTEM, prefs, instructions], schema: CHAT_SCHEMA, maxTokens: 4000, messages: merged });
+  const out = await ai.json({ task: 'chat', userId, tier: 'fast', system: [CORE_SYSTEM, prefs, instructions], schema: CHAT_SCHEMA, maxTokens: 16000, messages: merged });
   // Validação: só chaves e opções existentes.
   const byKey = Object.fromEntries(catalog.map((f) => [f.key, f]));
   out.proposals = (out.proposals || []).filter((p) => byKey[p.field_key]).map((p) => {
@@ -155,7 +155,7 @@ Analise todos os registros acima como apoio ao raciocínio clínico da terapeuta
 Não invente dados, não calcule escores e não sugira diagnósticos.
 
 Chaves do catálogo: ${catalog.map((f) => f.key).join(', ')}`;
-  const out = await ai.json({ task: 'analyze', userId, tier: 'writer', system: [CORE_SYSTEM, prefs], schema: ANALYSIS_SCHEMA, maxTokens: 10000, effort: 'high',
+  const out = await ai.json({ task: 'analyze', userId, tier: 'writer', system: [CORE_SYSTEM, prefs], schema: ANALYSIS_SCHEMA, maxTokens: 48000, effort: 'high',
     messages: [{ role: 'user', content: prompt }] });
   return pseudo.decodeDeep(out);
 }
@@ -274,7 +274,7 @@ export function parseGenerated(text) {
 
 export async function generate({ userId, prefs, block, template, report, extraInstruction, onText, signal }) {
   const ai = await getProvider();
-  return ai.stream({ task: 'report.generate', userId, tier: 'writer', system: [CORE_SYSTEM, prefs], maxTokens: 20000, effort: 'high', onText, signal,
+  return ai.stream({ task: 'report.generate', userId, tier: 'writer', system: [CORE_SYSTEM, prefs], maxTokens: 64000, effort: 'high', onText, signal,
     messages: [{ role: 'user', content: generationPrompt({ block, template, report, extraInstruction }) }] });
 }
 
@@ -299,7 +299,7 @@ ${pseudo.encode(text || '')}
 </texto_original>
 
 Devolva em "text" apenas o texto final, sem título.`;
-  const out = await ai.json({ task: `rewrite.${mode}`, userId, tier: mode === 'section' ? 'writer' : 'fast', system: [CORE_SYSTEM, prefs], schema: REWRITE_SCHEMA, maxTokens: 6000,
+  const out = await ai.json({ task: `rewrite.${mode}`, userId, tier: mode === 'section' ? 'writer' : 'fast', system: [CORE_SYSTEM, prefs], schema: REWRITE_SCHEMA, maxTokens: 24000,
     messages: [{ role: 'user', content }] });
   return pseudo.decodeDeep(out);
 }
@@ -330,7 +330,7 @@ Revise o documento antes da aprovação, comparando-o com os dados clínicos. Ve
 - informações importantes ausentes; contradições internas ou com os dados; erros gramaticais e de concordância; terminologia técnica incorreta ou fora de contexto; repetições; conclusão incoerente com os achados; afirmações sem sustentação nos dados (inclusive hipóteses apresentadas como fato e "não avaliado" descrito como normal); desvios da estrutura do modelo; trechos que exigem confirmação da terapeuta.
 Para cada problema: "section_key" da seção; "excerpt" com o trecho EXATO copiado do documento (vazio se o problema for ausência); "problem"; "suggestion"; e "replacement" com o texto que substitui exatamente o excerpt (vazio se não houver substituição segura).
 Não aponte preferências de estilo irrelevantes. "overall": avaliação geral em duas ou três frases.`;
-  const out = await ai.json({ task: 'review', userId, tier: 'writer', system: [CORE_SYSTEM, prefs], schema: REVIEW_SCHEMA, maxTokens: 10000, effort: 'high',
+  const out = await ai.json({ task: 'review', userId, tier: 'writer', system: [CORE_SYSTEM, prefs], schema: REVIEW_SCHEMA, maxTokens: 48000, effort: 'high',
     messages: [{ role: 'user', content: prompt }] });
   return pseudo.decodeDeep(out);
 }
@@ -360,7 +360,7 @@ Sugira objetivos terapêuticos individualizados para revisão da terapeuta, base
 - "based_on": quais registros sustentam o objetivo.
 ${focus ? `- Foco pedido pela terapeuta: ${focus}` : ''}
 Sugira de 4 a 9 objetivos no total, sem extrapolar os dados.`;
-  const out = await ai.json({ task: 'goals.suggest', userId, tier: 'writer', system: [CORE_SYSTEM, prefs], schema: GOALS_SCHEMA, maxTokens: 6000,
+  const out = await ai.json({ task: 'goals.suggest', userId, tier: 'writer', system: [CORE_SYSTEM, prefs], schema: GOALS_SCHEMA, maxTokens: 24000,
     messages: [{ role: 'user', content: prompt }] });
   return pseudo.decodeDeep(out);
 }
@@ -387,7 +387,7 @@ ${doc(newer)}
 
 # Tarefa
 Compare os dois documentos da mesma criança, fundamentando-se apenas no que está escrito e nas datas de cada um. Para cada item, "before" descreve o registro no documento anterior e "after" no atual (use "não registrado" quando o documento não abordar o ponto). Identifique: habilidades desenvolvidas ("developed"), evoluções observadas ("improvements"), dificuldades persistentes ("persistent"), novas dificuldades relatadas ou observadas ("new_difficulties"), mudanças na participação ocupacional ("participation_changes") e alterações nos objetivos terapêuticos ("goal_changes"). Ausência de menção não é evolução: registre em "limitations" quando os documentos não permitirem comparar um ponto. "summary": síntese técnica da comparação.`;
-  const out = await ai.json({ task: 'compare', userId, tier: 'writer', system: CORE_SYSTEM, schema: COMPARE_SCHEMA, maxTokens: 8000,
+  const out = await ai.json({ task: 'compare', userId, tier: 'writer', system: CORE_SYSTEM, schema: COMPARE_SCHEMA, maxTokens: 32000,
     messages: [{ role: 'user', content: prompt }] });
   return pseudo.decodeDeep(out);
 }

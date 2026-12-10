@@ -103,7 +103,7 @@ Para preferências: "instrucao" é uma instrução imperativa, geral e reutiliz�
 Seja conservador: só aponte preferência quando a edição mostrar uma escolha de estilo clara. Retorne lista vazia se nada for generalizável.`;
   try {
     const ai = await getProvider();
-    const out = await ai.json({ task: 'learning', userId, tier: 'fast', system: CORE_SYSTEM, schema: LEARN_SCHEMA, maxTokens: 3000, messages: [{ role: 'user', content: prompt }] });
+    const out = await ai.json({ task: 'learning', userId, tier: 'fast', system: CORE_SYSTEM, schema: LEARN_SCHEMA, maxTokens: 16000, messages: [{ role: 'user', content: prompt }] });
     const settings = await getSettings(userId);
     const autoAfter = settings.assistant?.learning?.autoApplyAfter || 0;
     const applied = [];
