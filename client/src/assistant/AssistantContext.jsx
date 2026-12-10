@@ -261,6 +261,7 @@ export function AssistantProvider({ children }) {
       onPartial: (t) => { setPartial(t); setLevel(0.5 + Math.random() * 0.3); },
       onFinal: (t) => { setLevel(0); handleHeardRef.current(t); },
       onError,
+      onFallback: () => toast('Usando o reconhecimento de voz do Chrome (o português offline não está instalado neste computador).'),
       onEnd: (stopped) => {
         // O reconhecimento do navegador encerra sozinho após silêncio: no modo contínuo, retoma.
         if (!stopped && r.current.mic && r.current.continuous && !r.current.pausedForSpeech) setTimeout(() => r.current.mic && r.current.stt?.start(), 300);

@@ -15,26 +15,50 @@ const STT_ERRORS = {
 export const sttErrorText = (code) => STT_ERRORS[code] || null;
 
 // ---------- reconhecimento pelo navegador ----------
-export function createBrowserSTT({ continuous, preferLocal, onPartial, onFinal, onError, onEnd }) {
+// Chrome recente aceita reconhecimento no próprio aparelho (processLocally), mas só se o pacote de
+// português estiver instalado. Sem o pacote ele recusa com "language-not-supported"; nesse caso o
+// reconhecimento passa sozinho para o serviço normal do navegador, em vez de falhar.
+let localUnavailable = false;
+
+export function createBrowserSTT({ continuous, preferLocal, onPartial, onFinal, onError, onEnd, onFallback }) {
   const R = window.SpeechRecognition || window.webkitSpeechRecognition;
-  const r = new R();
-  r.lang = 'pt-BR';
-  r.interimResults = true;
-  r.continuous = !!continuous;
-  r.maxAlternatives = 1;
-  if (preferLocal && 'processLocally' in r) { try { r.processLocally = true; } catch { /* sem suporte */ } }
   let stopped = false;
-  r.onresult = (e) => {
-    let interim = '', fin = '';
-    for (let i = e.resultIndex; i < e.results.length; i++) {
-      const t = e.results[i][0].transcript;
-      if (e.results[i].isFinal) fin += t; else interim += t;
-    }
-    if (interim) onPartial?.(interim);
-    if (fin.trim()) onFinal?.(fin.trim());
-  };
-  r.onerror = (e) => { if (e.error !== 'no-speech' && e.error !== 'aborted') onError?.(e.error); };
-  r.onend = () => onEnd?.(stopped);
+  let r = null;
+
+  function make(local) {
+    const rec = new R();
+    rec.lang = 'pt-BR';
+    rec.interimResults = true;
+    rec.continuous = !!continuous;
+    rec.maxAlternatives = 1;
+    let usedLocal = false;
+    if (local && 'processLocally' in rec) { try { rec.processLocally = true; usedLocal = true; } catch { /* sem suporte */ } }
+    rec.onresult = (e) => {
+      if (rec !== r) return;
+      let interim = '', fin = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const t = e.results[i][0].transcript;
+        if (e.results[i].isFinal) fin += t; else interim += t;
+      }
+      if (interim) onPartial?.(interim);
+      if (fin.trim()) onFinal?.(fin.trim());
+    };
+    rec.onerror = (e) => {
+      if (rec !== r) return;
+      if (usedLocal && (e.error === 'language-not-supported' || e.error === 'service-not-allowed')) {
+        localUnavailable = true;
+        r = make(false);
+        onFallback?.();
+        if (!stopped) { try { r.start(); } catch { /* já iniciado */ } }
+        return;
+      }
+      if (e.error !== 'no-speech' && e.error !== 'aborted') onError?.(e.error);
+    };
+    rec.onend = () => { if (rec === r) onEnd?.(stopped); };
+    return rec;
+  }
+
+  r = make(preferLocal && !localUnavailable);
   return {
     start() { stopped = false; try { r.start(); } catch { /* já iniciado */ } },
     stop() { stopped = true; try { r.stop(); } catch { /* parado */ } },
