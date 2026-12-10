@@ -142,7 +142,15 @@ export async function createServerSTT({ continuous, onLevel, onRecording, onFina
 export function ptVoices() {
   if (!ttsSupported()) return [];
   return speechSynthesis.getVoices().filter((v) => v.lang?.toLowerCase().startsWith('pt'))
-    .sort((a, b) => (b.lang === 'pt-BR') - (a.lang === 'pt-BR') || (b.localService - a.localService) || a.name.localeCompare(b.name));
+    .sort((a, b) => (b.lang === 'pt-BR') - (a.lang === 'pt-BR') || voiceScore(b) - voiceScore(a) || a.name.localeCompare(b.name));
+}
+
+// Prioriza vozes femininas e naturais (neurais) do pt-BR: Edge "Francisca/Thalita Online (Natural)",
+// Chrome "Google português do Brasil", Safari "Luciana" — e evita as vozes antigas e robóticas.
+const FEMALE = /francisca|thalita|leila|manuela|giovanna|brenda|yara|elza|leticia|let[ií]cia|luciana|fernanda|camila|vit[oó]ria|maria|google portugu[eê]s do brasil|female|feminina/i;
+function voiceScore(v) {
+  const n = v.name || '';
+  return (/natural|neural|online|premium|enhanced|aprimorad/i.test(n) ? 4 : 0) + (FEMALE.test(n) ? 3 : 0) + (/google/i.test(n) ? 1 : 0) - (/daniel|antonio|ant[oô]nio|donato|fabio|f[aá]bio|humberto|julio|nicolau|valerio|male|masculin/i.test(n) ? 5 : 0);
 }
 
 // Texto falado: sem markdown, sem marcadores e sem URLs.
@@ -180,7 +188,7 @@ export function createSpeaker({ getOptions, onState, onLevel, fetchAudio }) {
     const o = getOptions();
     const u = new SpeechSynthesisUtterance(text);
     u.lang = 'pt-BR';
-    const v = ptVoices().find((x) => x.name === o.browserVoice) || ptVoices().find((x) => o.preferLocal && x.localService && x.lang === 'pt-BR') || ptVoices()[0];
+    const v = ptVoices().find((x) => x.name === o.browserVoice) || ptVoices()[0];
     if (v) u.voice = v;
     u.rate = o.rate || 1;
     u.volume = o.volume ?? 1;

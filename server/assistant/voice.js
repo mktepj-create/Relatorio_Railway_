@@ -60,7 +60,7 @@ export async function speak(text, { voice } = {}) {
       res = await fetch('https://api.openai.com/v1/audio/speech', {
         method: 'POST', headers: { Authorization: `Bearer ${v.openaiKey}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ model: v.ttsModel, voice: OPENAI_VOICES.includes(voice) ? voice : 'nova', input: t, response_format: 'mp3',
-          instructions: 'Fale em português do Brasil, com sotaque brasileiro neutro, tom calmo, claro e elegante, ritmo natural de conversa profissional.' }),
+          instructions: 'Voz feminina, falando português do Brasil com sotaque brasileiro natural. Tom caloroso, acolhedor e humano, como uma colega conversando: entonação variada, pausas naturais, sorriso na voz, sem soar robótica nem de locução.' }),
         signal: AbortSignal.timeout(30000),
       });
     } catch { throw new AppError(502, 'Falha de conexão com o serviço de voz.'); }

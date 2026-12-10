@@ -22,7 +22,7 @@ export function defaultSettings(name = '') {
       formality: 1,        // 0 descontraída · 1 equilibrada · 2 formal
       humor: 1,            // 0 nenhum · 1 sutil · 2 leve
       pseudonymizeNames: true,
-      voice: { stt: 'browser', tts: 'browser', browserVoice: '', serverVoice: 'nova', rate: 1.05, volume: 1, speakReplies: true, preferLocal: true },
+      voice: { stt: 'browser', tts: 'browser', browserVoice: '', serverVoice: 'coral', rate: 1.05, volume: 1, speakReplies: true, preferLocal: true },
       continuous: { wakeWord: true, followUpSeconds: 12, autoOffMinutes: 10 },
       proactive: { briefing: true, spokenGreeting: false, browserNotifications: false, quietStart: '20:00', quietEnd: '07:00', maxPerDay: 6, staleDraftDays: 3, reassessmentDays: 15 },
       learning: { fromEdits: true, autoApplyAfter: 0 }, // 0 = sempre pedir confirmação
