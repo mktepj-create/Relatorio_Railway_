@@ -13,6 +13,8 @@ import { extractWithVision, verifyExcerpt } from './importer.js';
 import { aiInfo } from '../ai/provider.js';
 import { readSource, consolidateSources, templateBrief, domainLabel } from '../ai/tasks.js';
 import { makePseudo } from '../ai/pseudonymize.js';
+import { audit } from '../lib/audit.js';
+import { tx } from '../db/pool.js';
 
 const ws = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 const fmt = (d) => (d ? String(d).slice(0, 10).split('-').reverse().join('/') : '');
@@ -188,14 +190,17 @@ export async function processSource(userId, id) {
     if (!docDate && local.assessmentDate) docDate = local.assessmentDate.iso;
     if (!docDate) warnings.push({ level: 'media', text: 'Data do documento não encontrada no texto: a ordem cronológica pode ficar incompleta. Informe a data.' });
 
-    const extraction = { document_type: first.document_type, author_role: first.author_role, period: first.period, summary: outs.map((o) => o.summary).filter(Boolean).join(' '), items, scores, conclusions };
+    const doubts = outs.flatMap((o) => o.doubts || []).map((d, i) => { const v = check(d.quote, d.start_line, d.end_line); return { ...d, code: `d${i + 1}`, verified: v, quote_original: v ? original(d.quote, d.start_line, d.end_line) : null }; });
+    const blankFields = [...new Set([...outs.flatMap((o) => o.blank_fields || []), ...local.blank].map((x) => String(x).trim()).filter(Boolean))].slice(0, 30);
+    const extraction = { document_type: first.document_type, author_role: first.author_role, period: first.period, summary: outs.map((o) => o.summary).filter(Boolean).join(' '), items, scores, conclusions, doubts, blank_fields: blankFields };
     await saveSource(userId, id, {
-      lines, method, ocrConfidence, local: { childName: local.childName, birthDate: local.birthDate?.iso || null }, patient_check: patientCheck,
+      lines, method, ocrConfidence, local: { childName: local.childName, birthDate: local.birthDate?.iso || null, sex: local.sex, school: local.school, diagnosis: local.diagnosis, startDate: local.startDate, frequency: local.frequency, guardians: local.guardians.map(({ name, relation, phone }) => ({ name, relation, phone: phone || '' })), blank: local.blank }, patient_check: patientCheck,
       extraction, coverage, warnings, document_type: first.document_type, author_role: first.author_role,
       counts: { items: items.filter((x) => x.verified).length, scores: scores.filter((x) => x.verified).length, conclusions: conclusions.filter((x) => x.verified).length, discarded: unv + badScores.length },
       error: null, read_at: new Date().toISOString(), pre: null,
     }, { status: 'lido', doc_date: docDate });
     if (src.patient_file_id && docDate) await q('UPDATE patient_files SET doc_date=coalesce(doc_date,$3) WHERE id=$1 AND owner_id=$2', [src.patient_file_id, userId, docDate]);
+    await refreshPatientFill(userId, row.report_id).catch((e) => log('error', 'patient fill failed', { error: e.message }));
   } catch (e) {
     log('error', 'source processing failed', { id, error: e.message });
     await saveSource(userId, id, { error: e instanceof AppError || /texto suficiente|imagem mais nítida/.test(e.message) ? e.message : 'Falha ao ler o documento. Tente "Ler novamente".' }, { status: 'erro' });
@@ -219,7 +224,9 @@ export function sourcesText(sources, { detail = true } = {}) {
     const items = (ex.items || []).filter((x) => x.verified).map((x) => `${m.code}.${x.code} [${domainLabel(x.domain)} | ${x.basis}${x.date_ref ? ` | ${x.date_ref}` : ''} | ${x.importance}] ${x.statement}${detail ? ` — trecho: "${ws(x.quote).slice(0, 300)}"` : ''}`);
     const scores = (ex.scores || []).filter((x) => x.verified).map((x) => `${m.code}.${x.code} [pontuação] ${x.instrument}${x.measure ? ` — ${x.measure}` : ''}: ${x.value}${x.classification ? ` (${x.classification})` : ''}`);
     const concl = (ex.conclusions || []).filter((x) => x.verified).map((x) => `${m.code}.${x.code} [conclusão do profissional] ${ws(x.quote || x.text)}`);
-    return [head, ex.summary ? `Resumo: ${ex.summary}` : '', ...items, ...scores, ...concl].filter(Boolean).join('\n');
+    const doubts = (ex.doubts || []).filter((x) => x.verified).map((x) => `${m.code}.${x.code} [dúvida/pendência registrada] ${x.text}${detail ? ` — trecho: "${ws(x.quote).slice(0, 200)}"` : ''}`);
+    const blanks = ex.blank_fields?.length ? `Campos/tópicos EM BRANCO neste documento: ${ex.blank_fields.join('; ')}` : '';
+    return [head, ex.summary ? `Resumo: ${ex.summary}` : '', ...items, ...scores, ...concl, ...doubts, blanks].filter(Boolean).join('\n');
   }).join('\n\n');
 }
 
@@ -239,10 +246,12 @@ export async function runConsolidation(userId, reportId) {
   for (const m of map) {
     const s = sources.find((x) => x.id === m.source_id);
     valid.add(m.code);
-    for (const x of [...(s.extraction?.items || []), ...(s.extraction?.scores || []), ...(s.extraction?.conclusions || [])]) if (x.verified) valid.add(`${m.code}.${x.code}`);
+    for (const x of [...(s.extraction?.items || []), ...(s.extraction?.scores || []), ...(s.extraction?.conclusions || []), ...(s.extraction?.doubts || [])]) if (x.verified) valid.add(`${m.code}.${x.code}`);
   }
   const clean = (arr) => (arr || []).filter((c) => valid.has(c) || valid.has(String(c).split('.')[0]));
   for (const k of ['themes', 'repeated', 'complementary', 'divergences', 'essential']) out[k] = (out[k] || []).map((x) => ({ ...x, evidence: clean(x.evidence) }));
+  out.filled_gaps = (out.filled_gaps || []).map((g) => ({ ...g, missing_in: clean(g.missing_in), provided_by: clean(g.provided_by) })).filter((g) => g.provided_by.length);
+  out.clarifications = (out.clarifications || []).map((x) => ({ ...x, doubt_in: clean(x.doubt_in), clarified_by: clean(x.clarified_by) })).filter((x) => x.clarified_by.length);
   out.timeline = (out.timeline || []).filter((t) => valid.has(t.doc) || !t.doc);
   const excluded = sources.filter((s) => s.status !== 'lido').map((s) => ({ id: s.id, title: s.title || s.filename, error: s.error }));
   return { result: out, doc_map: map, at: new Date().toISOString(), sources_hash: sourcesHash(sources), excluded };
@@ -261,6 +270,8 @@ export function consolidationBlock(sources, consolidation) {
     if (c.repeated?.length) lines.push('Informações repetidas entre documentos (mencionar uma única vez):', ...c.repeated.map((r) => `- ${r.description} (${r.evidence.join(', ')})`));
     if (c.complementary?.length) lines.push('Informações que se complementam:', ...c.complementary.map((r) => `- ${r.description} (${r.evidence.join(', ')})`));
     if (c.divergences?.length) lines.push('DIVERGÊNCIAS ENTRE DOCUMENTOS (não escolha um lado; use o esclarecimento da terapeuta, se houver, ou apresente como registrado e liste em pendências):', ...c.divergences.map((d) => `- ${d.description}: ${d.detail} (${d.evidence.join(', ')})`));
+    if (c.filled_gaps?.length) lines.push('Lacunas de um documento preenchidas por outro (use a informação do documento que a traz; em branco não é divergência):', ...c.filled_gaps.map((g) => `- ${g.topic}: ${g.value} (em branco/ausente em ${g.missing_in.join(', ')}; informado em ${g.provided_by.join(', ')})`));
+    if (c.clarifications?.length) lines.push('Dúvidas de um documento esclarecidas por outro (apresente o esclarecimento, situando no tempo quando for posterior):', ...c.clarifications.map((x) => `- ${x.doubt} (${x.doubt_in.join(', ')}) → ${x.resolution} (${x.clarified_by.join(', ')})`));
     if (c.essential?.length) lines.push('INFORMAÇÕES ESSENCIAIS — devem constar no relatório:', ...c.essential.map((e) => `- ${e.item} (${e.evidence.join(', ')})`));
     if (c.gaps?.length) lines.push('Lacunas (sem dados suficientes nos documentos):', ...c.gaps.map((g) => `- ${g.area}: ${g.why}`));
   }
@@ -279,7 +290,7 @@ export function decodeForDisplay(patient, settings, obj) {
     return v;
   };
   const out = dec(obj);
-  for (const x of [...(out?.items || []), ...(out?.conclusions || [])]) if (x.quote_original) x.quote = x.quote_original;
+  for (const x of [...(out?.items || []), ...(out?.conclusions || []), ...(out?.doubts || [])]) if (x.quote_original) x.quote = x.quote_original;
   for (const t of out?.result?.themes || []) t.domain_label = domainLabel(t.domain);
   return out;
 }
@@ -301,6 +312,7 @@ export function consolidationChecks({ report, sources, corpus }) {
     if (!c?.at) push({ category: 'informacao_ausente', severity: 'alta', problem: 'As informações dos documentos ainda não foram consolidadas.', suggestion: 'Consolide na etapa "Documentos" e gere o relatório novamente.' });
     else if (c.sources_hash !== sourcesHash(sources)) push({ category: 'informacao_ausente', severity: 'alta', problem: 'Os documentos mudaram depois da última consolidação; o relatório pode não refletir todos eles.', suggestion: 'Consolide novamente e gere o relatório.' });
   }
+  for (const pc of report.patient_fill?.conflicts || []) push({ category: 'requer_confirmacao', severity: 'média', problem: `${pc.label}: os documentos trazem valores diferentes (${pc.options.map((o) => o.value).join(' / ')}). O cadastro${pc.current ? ` mantém "${pc.current}"` : ' está em branco'} e a identificação do relatório usa o cadastro.`, suggestion: 'Escolha o valor correto na etapa "Documentos" (Dados da criança encontrados nos documentos) e exporte novamente.' });
   const divs = c?.result?.divergences || [];
   if (divs.length && !String(report.values?.['complemento.esclarecimentos'] || '').trim()) {
     push({ category: 'requer_confirmacao', severity: 'média', problem: `Há ${divs.length} divergência(s) entre documentos sem esclarecimento da terapeuta: ${divs.map((d) => d.description).slice(0, 4).join('; ')}.`, suggestion: 'Esclareça na complementação e gere novamente, ou confira como o texto apresenta esses pontos.' });
@@ -373,4 +385,117 @@ export async function resolvePatientFromDocs(userId, idents) {
     },
     warnings,
   };
+}
+
+// ---------------- dados da criança cruzados entre os documentos ----------------
+// Um documento pode trazer em branco o que outro informa. Campos vazios no cadastro são completados com o que os
+// documentos dizem (quando todos concordam); valores diferentes viram escolha da terapeuta — nada é sobrescrito.
+export const FILL_FIELDS = [
+  ['birthDate', 'Data de nascimento'], ['sex', 'Sexo'], ['school', 'Escola'], ['diagnosis', 'Diagnóstico informado'],
+  ['startDate', 'Início do acompanhamento'], ['frequency', 'Frequência dos atendimentos'],
+];
+const DOUBT = /\b(suspeita|hip[óo]tese|investiga|aguardando|a confirmar|a esclarecer|em avalia[çc][ãa]o|prov[áa]vel|poss[íi]vel|\?)/i;
+const fillLabel = (k) => FILL_FIELDS.find((f) => f[0] === k)?.[1] || k;
+const same = (a, b) => normalizeForCompare(a) === normalizeForCompare(b);
+
+export function computePatientFill(patient, sources, prevFilled = []) {
+  const usable = sources.filter((x) => x.status === 'lido' && x.patient_check?.ok !== false && x.local);
+  const filled = [];
+  const conflicts = [];
+  const patch = {};
+  for (const [field] of FILL_FIELDS) {
+    const cands = [];
+    for (const src of usable) {
+      const v = (src.local[field] || '').trim();
+      if (!v) continue;
+      const c = cands.find((x) => same(x.value, v));
+      if (c) c.from.push(src.title || src.filename); else cands.push({ value: v, from: [src.title || src.filename] });
+    }
+    if (!cands.length) continue;
+    // Registro provisório ("suspeita de", "aguardando", "a investigar") perde para um registro definitivo de outro documento.
+    const firm = cands.filter((c) => !DOUBT.test(c.value));
+    const weak = cands.filter((c) => DOUBT.test(c.value));
+    const current = (patient[field] || '').trim();
+    if (!current || (DOUBT.test(current) && firm.length === 1)) {
+      if (cands.length === 1 && !current) { patch[field] = cands[0].value; filled.push({ field, label: fillLabel(field), value: cands[0].value, from: cands[0].from }); }
+      else if (firm.length === 1 && (weak.length || DOUBT.test(current))) {
+        if (!same(current, firm[0].value)) {
+          patch[field] = firm[0].value;
+          const cleared = [...weak.map((w) => `"${w.value}" (${w.from.join(', ')})`), ...(DOUBT.test(current) ? [`"${current}" (cadastro)`] : [])];
+          filled.push({ field, label: fillLabel(field), value: firm[0].value, from: firm[0].from, clarifies: cleared.join('; ') });
+        }
+      } else if (!current) conflicts.push({ field, label: fillLabel(field), current: '', options: cands });
+    } else {
+      const other = cands.filter((c) => !same(c.value, current) && !DOUBT.test(c.value));
+      const auto = prevFilled.find((f) => f.field === field && same(f.value, current));
+      if (other.length) conflicts.push({ field, label: fillLabel(field), current, options: [{ value: current, from: auto ? [...auto.from, 'cadastro atual'] : ['cadastro atual'] }, ...other] });
+    }
+  }
+  // Responsáveis: acrescenta os que faltam e completa relação/telefone dos que já existem.
+  const guardians = (patient.guardians || []).map((g) => ({ ...g }));
+  let gChanged = false;
+  for (const src of usable) {
+    for (const g of src.local.guardians || []) {
+      const ex = guardians.find((x) => same(x.name, g.name));
+      if (!ex) {
+        if (guardians.length < 6) { guardians.push({ name: g.name, relation: g.relation || '', phone: g.phone || '', email: '' }); gChanged = true; filled.push({ field: 'guardians', label: 'Responsável', value: `${g.name}${g.relation ? ` (${g.relation})` : ''}`, from: [src.title || src.filename] }); }
+      } else {
+        if (!ex.relation && g.relation) { ex.relation = g.relation; gChanged = true; filled.push({ field: 'guardians', label: `Relação de ${ex.name}`, value: g.relation, from: [src.title || src.filename] }); }
+        if (!ex.phone && g.phone) { ex.phone = g.phone; gChanged = true; filled.push({ field: 'guardians', label: `Telefone de ${ex.name}`, value: g.phone, from: [src.title || src.filename] }); }
+      }
+    }
+  }
+  if (gChanged) patch.guardians = guardians;
+  if (patch.diagnosis && !patient.diagnosisSource) patch.diagnosisSource = 'informado nos documentos importados';
+  return { patch, filled, conflicts };
+}
+
+export async function refreshPatientFill(userId, reportId) {
+  const report = await getReport(userId, reportId);
+  const sources = await loadSources(userId, reportId, { full: true });
+  await tx(async (c) => {
+    const prow = (await c.query('SELECT data FROM patients WHERE id=$1 AND owner_id=$2 FOR UPDATE', [report.patient_id, userId])).rows[0];
+    if (!prow) return;
+    const patient = open(prow.data);
+    const prevFill = open((await c.query('SELECT data FROM reports WHERE id=$1 AND owner_id=$2', [reportId, userId])).rows[0].data).patient_fill;
+    const { patch, filled, conflicts } = computePatientFill(patient, sources, prevFill?.filled || []);
+    if (Object.keys(patch).length) {
+      await c.query('UPDATE patients SET data=$3, version=version+1, updated_at=now() WHERE id=$1 AND owner_id=$2', [report.patient_id, userId, seal({ ...patient, ...patch })]);
+    }
+    const rrow = (await c.query('SELECT data FROM reports WHERE id=$1 AND owner_id=$2 FOR UPDATE', [reportId, userId])).rows[0];
+    const data = open(rrow.data);
+    const prev = data.patient_fill || { filled: [], dismissed: [] };
+    const dismissed = prev.dismissed || [];
+    data.patient_fill = {
+      filled: [...(prev.filled || []), ...filled],
+      conflicts: conflicts.filter((x) => !dismissed.includes(`${x.field}:${x.options.map((o) => normalizeForCompare(o.value)).sort().join('|')}`)),
+      dismissed, at: new Date().toISOString(),
+    };
+    await c.query('UPDATE reports SET data=$3, version=version+1, updated_at=now() WHERE id=$1 AND owner_id=$2', [reportId, userId, seal(data)]);
+  });
+  if (sources.length) await audit({ user: { id: userId } }, 'patient.autofill', 'patient', report.patient_id, { report: reportId });
+}
+
+export async function resolvePatientFillConflict(userId, reportId, field, value, dismiss) {
+  const report = await getReport(userId, reportId);
+  await tx(async (c) => {
+    const rrow = (await c.query('SELECT data FROM reports WHERE id=$1 AND owner_id=$2 FOR UPDATE', [reportId, userId])).rows[0];
+    const data = open(rrow.data);
+    const pf = data.patient_fill || { filled: [], conflicts: [], dismissed: [] };
+    const conflict = (pf.conflicts || []).find((x) => x.field === field);
+    if (!conflict) return;
+    if (!dismiss) {
+      if (!conflict.options.some((o) => o.value === value)) throw new AppError(400, 'Valor inválido.');
+      const prow = (await c.query('SELECT data FROM patients WHERE id=$1 AND owner_id=$2 FOR UPDATE', [report.patient_id, userId])).rows[0];
+      const patient = open(prow.data);
+      patient[field] = value;
+      if (field === 'diagnosis' && !patient.diagnosisSource) patient.diagnosisSource = 'informado nos documentos importados';
+      await c.query('UPDATE patients SET data=$3, version=version+1, updated_at=now() WHERE id=$1 AND owner_id=$2', [report.patient_id, userId, seal(patient)]);
+      pf.filled = [...(pf.filled || []), { field, label: conflict.label, value, from: conflict.options.find((o) => o.value === value).from, chosen: true }];
+    }
+    pf.dismissed = [...(pf.dismissed || []), `${field}:${conflict.options.map((o) => normalizeForCompare(o.value)).sort().join('|')}`];
+    pf.conflicts = pf.conflicts.filter((x) => x.field !== field);
+    data.patient_fill = pf;
+    await c.query('UPDATE reports SET data=$3, version=version+1, updated_at=now() WHERE id=$1 AND owner_id=$2', [reportId, userId, seal(data)]);
+  });
 }

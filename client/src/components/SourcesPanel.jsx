@@ -1,6 +1,7 @@
 // Etapa "Documentos" do relatório consolidado: envio, leitura inteligente de cada documento e consolidação.
 import { useEffect, useRef, useState } from 'react';
-import { FileUp, FolderPlus, FileText, Loader2, AlertTriangle, CheckCircle2, RefreshCw, Trash2, Eye, Layers, ScanText, ArrowRight, Info, GitMerge, Copy, Puzzle, ListChecks, CalendarClock, HelpCircle } from 'lucide-react';
+import { FileUp, FolderPlus, FileText, Loader2, AlertTriangle, CheckCircle2, RefreshCw, Trash2, Eye, Layers, ScanText, ArrowRight, Info, GitMerge, Copy, Puzzle, ListChecks, CalendarClock, HelpCircle, UserCheck, Lightbulb } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { get, post, put, del, uploadMany, download, fmtDate, fmtDateTime } from '../api.js';
 import { Modal, Empty, Spinner, Field, useAction, useConfirm, useToast } from '../ui.jsx';
 
@@ -12,6 +13,7 @@ export default function SourcesPanel({ rep, reload, locked, onNext }) {
   const [sources, setSources] = useState(rep.sources || []);
   const [stale, setStale] = useState(!!rep.consolidation_stale);
   const [cons, setCons] = useState(rep.consolidation || null);
+  const [fill, setFill] = useState(rep.patient_fill || null);
   const [vision, setVision] = useState(false);
   const [drag, setDrag] = useState(false);
   const [view, setView] = useState(null);
@@ -21,7 +23,7 @@ export default function SourcesPanel({ rep, reload, locked, onNext }) {
   const confirm = useConfirm();
   const input = useRef(null);
 
-  const load = () => get(`/reports/${rep.id}/sources`).then((r) => { setSources(r.sources); setStale(r.stale); }).catch(() => {});
+  const load = () => get(`/reports/${rep.id}/sources`).then((r) => { setSources(r.sources); setStale(r.stale); setFill(r.patient_fill); }).catch(() => {});
   useEffect(() => { setCons(rep.consolidation || null); }, [rep.consolidation]);
   useEffect(() => {
     if (!sources.some((s) => s.status === 'processando')) return undefined;
@@ -122,6 +124,7 @@ export default function SourcesPanel({ rep, reload, locked, onNext }) {
         )}
       </section>
 
+      {fill && (fill.filled?.length > 0 || fill.conflicts?.length > 0) && <PatientFill rep={rep} fill={fill} setFill={setFill} locked={locked} />}
       {cons && stale && <div className="banner warn"><AlertTriangle size={18} /><span>Os documentos mudaram depois da última consolidação. Consolide novamente antes de gerar o relatório.</span></div>}
       {cons && <ConsolidationView c={cons} onNext={onNext} stale={stale} />}
       {view && <SourceView rep={rep} s={view} onClose={() => setView(null)} />}
@@ -164,6 +167,8 @@ function ConsolidationView({ c, onNext, stale }) {
               {r.divergences.map((d, i) => <li key={i}><b>{d.description}:</b> {d.detail}<Ev ev={d.evidence} />{d.question_for_therapist && <div className="muted" style={{ fontSize: 13.5 }}>Pergunta: {d.question_for_therapist}</div>}</li>)}
             </Block>
           )}
+          {r.filled_gaps?.length > 0 && <Block icon={Puzzle} title="Em branco num documento, informado em outro">{r.filled_gaps.map((g, i) => <li key={i}><b>{g.topic}:</b> {g.value}<small className="muted"> — em branco em {[...new Set(g.missing_in.map((e) => String(e).split('.')[0]))].map(docName).join('; ')}; informado em {[...new Set(g.provided_by.map((e) => String(e).split('.')[0]))].map(docName).join('; ')}</small></li>)}</Block>}
+          {r.clarifications?.length > 0 && <Block icon={Lightbulb} title="Dúvidas esclarecidas por outro documento">{r.clarifications.map((x, i) => <li key={i}><b>{x.doubt}</b> → {x.resolution}<Ev ev={x.clarified_by} /></li>)}</Block>}
           {r.complementary?.length > 0 && <Block icon={Puzzle} title="Informações que se complementam">{r.complementary.map((x, i) => <li key={i}>{x.description}<Ev ev={x.evidence} /></li>)}</Block>}
           {r.repeated?.length > 0 && <Block icon={Copy} title="Repetidas entre documentos">{r.repeated.map((x, i) => <li key={i}>{x.description}<Ev ev={x.evidence} /></li>)}</Block>}
         </div>
@@ -248,5 +253,31 @@ function AddExisting({ rep, onClose, onDone }) {
         </div>
       )}
     </Modal>
+  );
+}
+
+// Dados da criança cruzados entre os documentos (completam o cadastro, que alimenta a identificação do relatório).
+function PatientFill({ rep, fill, setFill, locked }) {
+  const [busy, run] = useAction();
+  const choose = (field, value, keep = false) => run(`${field}${value}`, async () => { const r = await post(`/reports/${rep.id}/patient-fill`, { field, value, keep }); setFill(r.patient_fill); }, keep ? 'Cadastro mantido.' : 'Cadastro atualizado.');
+  return (
+    <section className="card stack">
+      <div className="card-head"><h2 className="row"><UserCheck size={19} />Dados da criança encontrados nos documentos</h2><Link className="btn sm" to={`/pacientes/${rep.patient_id}`}>Ver cadastro</Link></div>
+      <small className="muted">Quando um documento deixa um dado em branco e outro o informa, o cadastro é completado automaticamente — a identificação do relatório usa o cadastro. Nada que já estava preenchido é substituído sem a sua escolha.</small>
+      {fill.conflicts?.map((c) => (
+        <div key={c.field} className="cblock warn">
+          <b>{c.label}: os documentos trazem valores diferentes</b>
+          <ul>{c.options.map((o) => (
+            <li key={o.value} className="row" style={{ justifyContent: 'space-between' }}>
+              <span><b>{o.value}</b> <small className="muted">— {o.from.join(', ')}</small></span>
+              {!locked && (o.from.includes('cadastro atual')
+                ? <button className="btn sm ghost" disabled={!!busy} onClick={() => choose(c.field, o.value, true)}>Manter</button>
+                : <button className="btn sm" disabled={!!busy} onClick={() => choose(c.field, o.value)}>Usar este</button>)}
+            </li>
+          ))}</ul>
+        </div>
+      ))}
+      {fill.filled?.length > 0 && <div className="cblock"><b>Completado automaticamente</b><ul>{fill.filled.map((f, i) => <li key={i}>{f.label}: <b>{f.value}</b> <small className="muted">— {f.chosen ? 'escolhido por você, ' : ''}de {f.from.join(', ')}{f.clarifies ? `; esclarece ${f.clarifies}` : ''}</small></li>)}</ul></div>}
+    </section>
   );
 }

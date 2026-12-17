@@ -210,6 +210,7 @@ Este é um RELATÓRIO ÚNICO que reúne todos os documentos do histórico da cri
 - Todas as informações marcadas como ESSENCIAIS precisam aparecer no texto.
 - Respeite a cronologia: quando houver evolução ao longo do tempo, situe cada registro pela data ou pelo documento (ex.: "Na avaliação de março de 2024…; na reavaliação de setembro de 2024…").
 - Relacione achados de documentos diferentes somente quando os próprios registros sustentarem a relação.
+- Um documento pode trazer em branco, ou com dúvida, o que outro documento informa ou esclarece: use as listas de "lacunas preenchidas" e "dúvidas esclarecidas" — nunca escreva que uma informação não foi informada se outro documento a traz, e apresente o esclarecimento situado no tempo (ex.: "inicialmente em investigação; em 2024, laudo neuropediátrico confirmou…").
 - Divergências: se a complementação da terapeuta trouxer esclarecimento, use-o; caso contrário, não escolha uma versão — descreva o que cada registro diz ou omita o ponto, e liste a divergência nas pendências.
 - Pontuações, escores, percentis e classificações: somente exatamente como registrados nos documentos, com o instrumento e a data. Nunca calcule, compare numericamente ou interprete além do que o documento diz.
 - A complementação da terapeuta é informação atual da terapeuta: integre-a ao texto sem atribuí-la a um documento.
@@ -522,6 +523,8 @@ const READ_SCHEMA = S.obj({
   conclusions: S.arr(S.obj({ text: S.str, quote: S.str, start_line: S.int, end_line: S.int })),
   unreadable: S.arr(S.str),
   other_child_signals: S.arr(S.str),
+  blank_fields: S.arr(S.str),
+  doubts: S.arr(S.obj({ text: S.str, quote: S.str, start_line: S.int, end_line: S.int })),
 });
 
 export async function readSource({ userId, numberedText, part, parts, filename }) {
@@ -537,6 +540,8 @@ Extraia TODA informação clínica ou funcional relevante — não resuma o docu
 - "document_type": tipo do documento como se apresenta (ex.: avaliação de terapia ocupacional, reavaliação, relatório escolar, laudo neuropediátrico, perfil sensorial). "author_role": profissão/origem do autor se indicada. "document_date": data do documento (AAAA-MM-DD) somente se escrita, com "document_date_line"; senão "" e 0. "period": período abrangido se houver.
 - "unreadable": trechos ilegíveis, cortados ou sem sentido (erros de leitura).
 - "other_child_signals": indícios de que o documento (ou parte dele) se refere a OUTRA criança (outro nome de criança, outra data de nascimento, outro sexo).
+- "blank_fields": campos ou tópicos que o documento traz EM BRANCO ou sem resposta (ex.: "Escola: ____", "Diagnóstico: a confirmar", seção com título e sem texto, item de escala sem marcação). Nome curto do campo/tópico.
+- "doubts": informações registradas com dúvida, de forma provisória ou pendente (ex.: "suspeita de", "a investigar", "aguardando laudo", "mãe não soube informar", "?"), com o trecho literal e as linhas. Um outro documento pode esclarecer esses pontos.
 Nunca invente informações, pontuações, diagnósticos ou datas.
 
 Arquivo: ${filename}
@@ -567,6 +572,8 @@ const CONSOLIDATE_SCHEMA = S.obj({
   essential: S.arr(S.obj({ item: S.str, evidence: ref })),
   gaps: S.arr(S.obj({ area: S.str, why: S.str })),
   attribution_warnings: S.arr(S.str),
+  filled_gaps: S.arr(S.obj({ topic: S.str, missing_in: ref, provided_by: ref, value: S.str })),
+  clarifications: S.arr(S.obj({ doubt: S.str, doubt_in: ref, clarified_by: ref, resolution: S.str })),
 });
 
 export async function consolidateSources({ userId, docsText, templateBrief: brief }) {
@@ -581,6 +588,8 @@ export async function consolidateSources({ userId, docsText, templateBrief: brie
 - "essential": informações que NÃO podem ficar de fora do relatório final (resultados, diagnósticos informados, achados principais, conclusões, riscos, encaminhamentos), com os códigos.
 - "gaps": áreas que o relatório normalmente aborda (veja o modelo abaixo) e para as quais os documentos não trazem dados suficientes.
 - "attribution_warnings": sinais de que algum documento ou trecho pode ser de outra criança.
+- "filled_gaps": informações que um documento traz EM BRANCO ou não aborda e que OUTRO documento informa (ex.: D1 deixa "Escola" em branco e D3 informa a escola; D2 não traz a história gestacional que está em D1). "missing_in": documentos sem a informação; "provided_by": códigos que a trazem; "value": a informação, como registrada. Campo em branco NUNCA é divergência: é lacuna preenchida por outro documento.
+- "clarifications": dúvidas ou registros provisórios de um documento (veja "Dúvidas registradas") que outro documento esclarece (ex.: D1 "suspeita de TEA, aguardando avaliação" e D3 "laudo neuropediátrico confirma TEA nível 1"). "resolution": o que fica esclarecido, com a data quando houver. Se o esclarecimento for posterior, é evolução do quadro, não divergência.
 - "overview": visão integrada da criança em poucas frases, sem conclusões que os documentos não sustentem.
 Não invente nada, não calcule escores, não sugira diagnósticos. Use apenas os códigos existentes.
 

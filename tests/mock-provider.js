@@ -130,7 +130,9 @@ export const mockProvider = {
       scores.push({ instrument: 'SPM-2', measure: 'total', value: '999', classification: 'definitivo', start_line: 1, end_line: 1 });
       const dl = lines.find((l) => /data da (re)?avalia/i.test(l.t));
       const dm = dl && dl.t.match(/(\d{2})\/(\d{2})\/(\d{4})/);
-      return { document_type: /REAVALIA/i.test(doc) ? 'Reavaliação de terapia ocupacional' : /ESCOLA/i.test(doc) ? 'Relatório escolar' : 'Avaliação de terapia ocupacional', author_role: 'Terapeuta ocupacional',
+      const blank_fields = lines.filter((l) => /^[\p{L} ]{3,30}:\s*(_+|a confirmar)?\s*$/u.test(l.t)).map((l) => l.t.split(':')[0].trim());
+      const doubts = lines.filter((l) => /suspeita|aguardando|a investigar/i.test(l.t)).map((l) => ({ text: 'Diagnóstico em investigação', quote: l.t, start_line: l.n, end_line: l.n }));
+      return { blank_fields, doubts, document_type: /REAVALIA/i.test(doc) ? 'Reavaliação de terapia ocupacional' : /ESCOLA/i.test(doc) ? 'Relatório escolar' : 'Avaliação de terapia ocupacional', author_role: 'Terapeuta ocupacional',
         document_date: dm ? `${dm[3]}-${dm[2]}-${dm[1]}` : '', document_date_line: dl ? dl.n : 0, period: '', summary: 'Documento com achados sensoriais e funcionais.',
         items, scores, conclusions, unreadable: [], other_child_signals: other };
     }
@@ -146,6 +148,8 @@ export const mockProvider = {
         complementary: [{ description: 'Escola complementa dados de participação.', evidence: codes.slice(-2).map((c) => c.code) }],
         divergences: docs.length > 1 ? [{ description: 'Alimentação', evidence: [`${docs[0].code}.i1`, `${docs[1].code}.i1`], detail: 'Um documento relata seletividade e outro não.', possible_reason: '', question_for_therapist: 'A seletividade alimentar persiste?' }] : [],
         essential: ess.slice(0, 6), gaps: [{ area: 'Instrumentos padronizados', why: 'Nenhum resultado completo registrado.' }], attribution_warnings: [],
+        filled_gaps: (() => { const b = text.match(/^Campos\/tópicos EM BRANCO neste documento: ([^\n]+)/m); const owner = b && text.slice(0, b.index).match(/## (D\d+) —(?![\s\S]*## D\d+ —)/); const other = codes.find((c) => owner && !c.code.startsWith(`${owner[1]}.`)); return b && owner && other ? [{ topic: b[1].split(';')[0].trim(), missing_in: [owner[1]], provided_by: [other.code], value: 'informado em outro documento' }] : []; })(),
+        clarifications: (() => { const d = text.match(/^(D\d+\.d\d+) \[dúvida/m); const conf = text.match(/^(D\d+\.i\d+) \[[^\]]*\] [^\n]*confirm/im); return d && conf ? [{ doubt: 'Diagnóstico em investigação', doubt_in: [d[1]], clarified_by: [conf[1]], resolution: 'Diagnóstico confirmado em documento posterior.' }] : []; })(),
       };
     }
     if (task === 'import.transcribe') {

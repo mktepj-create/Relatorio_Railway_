@@ -178,7 +178,7 @@ function ImportReview({ id }) {
     setF({
       patientMode: p.patient.mode === 'new' ? 'new' : 'existing',
       patientId: p.patient.id || '',
-      newPatient: { name: p.patient.mode === 'new' ? p.patient.name : '', birthDate: p.patient.birthDate || '', guardians: p.patient.guardians || [] },
+      newPatient: { name: p.patient.mode === 'new' ? p.patient.name : '', birthDate: p.patient.birthDate || '', guardians: p.patient.guardians || [], sex: p.patient.sex || '', school: p.patient.school || '', diagnosis: p.patient.diagnosis || '', startDate: p.patient.startDate || '', frequency: p.patient.frequency || '' },
       kind: p.kind, assessment_date: p.assessment_date || '', template_id: p.template_id || '', title: p.title || '',
       sections: p.sections.map((s) => ({ ...s, original: s.content, open: false })),
       leftovers: p.leftovers.map((l) => ({ ...l, added: false })),
@@ -224,7 +224,7 @@ function ImportReview({ id }) {
 
   const save = (force = false) => run('save', async () => {
     const body = {
-      patient: f.patientMode === 'existing' ? { mode: 'existing', id: f.patientId } : { mode: 'new', data: { name: f.newPatient.name.trim(), birthDate: f.newPatient.birthDate || '', guardians: f.newPatient.guardians.filter((g) => g.name?.trim()).map((g) => ({ name: g.name, relation: g.relation || '', phone: '', email: '' })) } },
+      patient: f.patientMode === 'existing' ? { mode: 'existing', id: f.patientId } : { mode: 'new', data: { name: f.newPatient.name.trim(), birthDate: f.newPatient.birthDate || '', sex: f.newPatient.sex || '', school: f.newPatient.school || '', diagnosis: f.newPatient.diagnosis || '', diagnosisSource: f.newPatient.diagnosis ? 'informado no documento importado' : '', startDate: f.newPatient.startDate || '', frequency: f.newPatient.frequency || '', guardians: f.newPatient.guardians.filter((g) => g.name?.trim()).map((g) => ({ name: g.name, relation: g.relation || '', phone: g.phone || '', email: '' })) } },
       kind: f.kind, assessment_date: f.assessment_date, template_id: f.template_id || null, title: f.title,
       sections: f.sections.map(({ key, title, type, content, include }) => ({ key, title, type, content, include })),
       fields: f.fields.filter((x) => x.include && x.value?.trim()).map((x) => ({ field_key: x.field_key, value: x.value })),
@@ -325,7 +325,12 @@ function ImportReview({ id }) {
                   </div>
                 ))}
                 <button className="btn sm ghost" style={{ alignSelf: 'flex-start' }} onClick={() => set('newPatient', { ...f.newPatient, guardians: [...f.newPatient.guardians, { name: '', relation: '' }] })}><Plus size={15} />Responsável</button>
-                <small className="muted">Os demais dados do cadastro podem ser completados depois, no prontuário.</small>
+                <div className="grid2">
+                  <Field label="Escola"><input className="input" value={f.newPatient.school} onChange={(e) => set('newPatient', { ...f.newPatient, school: e.target.value })} /></Field>
+                  <Field label="Sexo"><input className="input" value={f.newPatient.sex} onChange={(e) => set('newPatient', { ...f.newPatient, sex: e.target.value })} /></Field>
+                </div>
+                <Field label="Diagnóstico informado"><input className="input" value={f.newPatient.diagnosis} onChange={(e) => set('newPatient', { ...f.newPatient, diagnosis: e.target.value })} /></Field>
+                <small className="muted">Dados lidos no documento. O restante pode ser completado depois, no prontuário.</small>
               </div>
             )}
           </section>

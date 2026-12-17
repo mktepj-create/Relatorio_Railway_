@@ -10,7 +10,7 @@ import { config } from '../config.js';
 import { getPatient, getReport, getTemplate, saveFile, isUuid, mapReport } from '../services/repo.js';
 import { getSettings } from '../services/settings.js';
 import { detectImportType, mimeFor } from '../services/importExtract.js';
-import { loadSources, enqueueSource, sourceSummary, runConsolidation, sourcesHash, decodeForDisplay, resolvePatientFromDocs } from '../services/consolidation.js';
+import { loadSources, enqueueSource, sourceSummary, runConsolidation, sourcesHash, decodeForDisplay, resolvePatientFromDocs, resolvePatientFillConflict, refreshPatientFill } from '../services/consolidation.js';
 import { extractWithVision } from '../services/importer.js';
 import { identifyLocally } from '../services/importIdentify.js';
 import { patientSchema } from './patients.js';
@@ -139,7 +139,7 @@ consolidationRouter.post('/consolidated/from-files', upload.array('files', 30), 
 consolidationRouter.get('/:id/sources', ah(async (req, res) => {
   const r = await consolidatedReport(req.user.id, req.params.id);
   const list = await loadSources(req.user.id, r.id);
-  res.json({ sources: list.map(sourceSummary), stale: !!r.consolidation.at && r.consolidation.sources_hash !== sourcesHash(await loadSources(req.user.id, r.id, { full: true })) });
+  res.json({ sources: list.map(sourceSummary), patient_fill: r.patient_fill || null, stale: !!r.consolidation.at && r.consolidation.sources_hash !== sourcesHash(await loadSources(req.user.id, r.id, { full: true })) });
 }));
 
 // Leitura detalhada de um documento (para a terapeuta conferir).
@@ -294,3 +294,13 @@ export async function addReportToFinal(req, patientId, originReportId, { templat
   enqueueSource(req.user.id, row.id);
   return { report_id: f.row.id, existing: f.existing, reopened: f.reopened };
 }
+
+// Dados da criança encontrados nos documentos: escolher entre valores diferentes (ou manter o cadastro).
+consolidationRouter.post('/:id/patient-fill', ah(async (req, res) => {
+  const r = await consolidatedReport(req.user.id, req.params.id);
+  const b = parse(z.object({ field: z.string().max(40), value: z.string().max(2000).optional(), keep: z.boolean().optional() }), req.body);
+  await resolvePatientFillConflict(req.user.id, r.id, b.field, b.value, !!b.keep);
+  await audit(req, 'patient.autofill_choice', 'patient', r.patient_id, { field: b.field, kept: !!b.keep });
+  const after = await getReport(req.user.id, r.id);
+  res.json({ patient_fill: after.patient_fill || null });
+}));

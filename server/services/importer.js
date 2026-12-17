@@ -211,7 +211,7 @@ function buildProposal({ lines, local, matches, preset, analysis, text }) {
     patient = { mode: 'choose', id: null, name: '', confidence: 'baixa', reasons: [] };
     warnings.push({ level: 'alta', text: `Mais de uma criança cadastrada é compatível com o documento (${matches.slice(0, 3).map((m) => m.name).join(', ')}). Escolha a correta.` });
   } else if (local.childName) {
-    patient = { mode: 'new', id: null, name: local.childName, birthDate: local.birthDate?.iso || '', guardians: local.guardians.map(({ name, relation }) => ({ name, relation, phone: '', email: '' })), confidence: 'nova', reasons: ['nenhuma criança cadastrada corresponde ao documento'] };
+    patient = { mode: 'new', id: null, name: local.childName, birthDate: local.birthDate?.iso || '', sex: local.sex || '', school: local.school || '', diagnosis: local.diagnosis || '', startDate: local.startDate || '', frequency: local.frequency || '', guardians: local.guardians.map(({ name, relation, phone }) => ({ name, relation, phone: phone || '', email: '' })), confidence: 'nova', reasons: ['nenhuma criança cadastrada corresponde ao documento'] };
     warnings.push({ level: 'media', text: `Nenhuma criança cadastrada corresponde a "${local.childName}". Será criado um cadastro novo — confira o nome e a data de nascimento.` });
     if (matches[0]) warnings.push({ level: 'media', text: `Possível correspondência fraca: ${matches[0].name} (${matches[0].reasons.join(', ')}).` });
   } else {

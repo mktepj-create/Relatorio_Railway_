@@ -378,6 +378,45 @@ await step('Fontes do modelo: detecta a que falta no servidor e instala a fonte 
   assert.equal(ok(await api('GET', '/api/fonts')).length, 0);
 });
 
+await step('Um documento completa o que o outro deixou em branco e tira a dúvida do outro', async () => {
+  const bia = ok(await api('POST', '/api/patients', { name: 'Bia Souza' }), 201);
+  const rep = ok(await api('POST', '/api/reports/consolidated', { patient_id: bia.id }), 201);
+  const a = 'AVALIAÇÃO DE TERAPIA OCUPACIONAL\nNome: Bia Souza\nData de nascimento: ____\nEscola:\nSexo: a confirmar\nDiagnóstico: suspeita de TEA, aguardando avaliação neuropediátrica\nData da avaliação: 10/01/2024\n\n1. CONCLUSÃO\nBia apresentou busca intensa por movimento e baixa tolerância a ruídos durante a sessão.';
+  const b = 'RELATÓRIO DE ACOMPANHAMENTO\nNome: Bia Souza\nData de nascimento: 15/07/2019\nSexo: feminino\nEscola: Colégio Aurora\nDiagnóstico: TEA nível 1 (laudo neuropediátrico)\nMãe: Paula Souza – Telefone: (19) 98888-7777\nData da avaliação: 20/06/2024\n\n1. CONCLUSÃO\nO laudo neuropediátrico confirma TEA nível 1, com indicação de terapia ocupacional semanal.';
+  const c = 'RELATÓRIO DA ESCOLA\nAluna: Bia Souza\nData de nascimento: 15/07/2019\nEscola: Colégio Horizonte\nData: 02/09/2024\n\n1. PARTICIPAÇÃO\nA professora relata que Bia tampa os ouvidos no recreio e prefere brincar sozinha no canto da sala.';
+  ok(await api('POST', `/api/reports/${rep.id}/sources`, undefined, { form: files([['bia_a.txt', Buffer.from(a), 'text/plain'], ['bia_b.txt', Buffer.from(b), 'text/plain'], ['bia_c.txt', Buffer.from(c), 'text/plain']]) }), 201);
+  const r = await waitSources(rep.id);
+  const p = ok(await api('GET', `/api/patients/${bia.id}`));
+  assert.equal(p.birthDate, '2019-07-15', 'nascimento em branco num documento, informado em outro');
+  assert.equal(p.sex, 'Feminino', '"a confirmar" num documento, informado em outro');
+  assert.equal(p.diagnosis, 'TEA nível 1 (laudo neuropediátrico)', 'registro definitivo esclarece a suspeita');
+  assert.deepEqual(p.guardians.map((g) => [g.name, g.relation, g.phone]), [['Paula Souza', 'mãe', '(19) 98888-7777']]);
+  assert.ok(['', 'Colégio Aurora', 'Colégio Horizonte'].includes(p.school));
+  const fill = r.patient_fill;
+  assert.ok(fill.filled.some((f) => f.field === 'diagnosis' && /suspeita/.test(f.clarifies)));
+  const sc = fill.conflicts.find((x) => x.field === 'school');
+  assert.deepEqual(sc.options.map((o) => o.value).sort(), ['Colégio Aurora', 'Colégio Horizonte']);
+  const det = ok(await api('GET', `/api/reports/${rep.id}/sources/${r.sources.find((x) => x.filename === 'bia_a.txt').id}`));
+  assert.ok(det.extraction.blank_fields.includes('Data de nascimento') && det.extraction.blank_fields.includes('Escola'));
+  assert.ok(det.extraction.doubts.some((d) => d.verified));
+  const cons = ok(await api('POST', `/api/reports/${rep.id}/consolidate`)).consolidation;
+  assert.ok(cons.result.filled_gaps.length >= 1, 'lacuna preenchida por outro documento');
+  assert.ok(cons.result.clarifications.length >= 1, 'dúvida esclarecida por outro documento');
+  const g = await sse(`/api/reports/${rep.id}/generate`, {});
+  assert.ok(g.events.some((e) => e.ev === 'done'));
+  const gen = fs.readFileSync(process.env.MOCK_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((l) => l.task === 'report.generate').pop();
+  assert.ok(gen.text.includes('Lacunas de um documento preenchidas por outro') && gen.text.includes('Dúvidas de um documento esclarecidas por outro'));
+  assert.ok(gen.text.includes('Campos/tópicos EM BRANCO neste documento'));
+  const rev = ok(await api('POST', `/api/reports/${rep.id}/review`));
+  assert.ok(rev.review.issues.some((i) => /Escola: os documentos trazem valores diferentes/.test(i.problem)));
+  const after = ok(await api('POST', `/api/reports/${rep.id}/patient-fill`, { field: 'school', value: 'Colégio Horizonte' }));
+  assert.equal(after.patient_fill.conflicts.length, 0);
+  assert.equal(ok(await api('GET', `/api/patients/${bia.id}`)).school, 'Colégio Horizonte');
+  const docx = await api('GET', `/api/reports/${rep.id}/export/docx`, undefined, { raw: true });
+  const xml = await (await JSZip.loadAsync(Buffer.from(await docx.arrayBuffer()))).file('word/document.xml').async('string');
+  assert.ok(xml.includes('15/07/2019') && xml.includes('Paula Souza'), 'identificação do relatório com os dados completados');
+});
+
 await step('Isolamento: outra conta não vê documentos nem consolida', async () => {
   const mine = cookie;
   await db('INSERT INTO users(email, name, password_hash) VALUES ($1,$2,$3)', ['outra-consol@clinica.com', 'Outra', await bcrypt.hash('Outra-senha-forte-1', 10)]);

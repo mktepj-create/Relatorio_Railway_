@@ -38,7 +38,13 @@ export function findDates(text) {
 }
 
 // "Rótulo: valor" (também em tabelas: "Rótulo | valor").
-function labeled(lines, labelRe) {
+// Valor "vazio" num formulário: linhas, traços, "não informado", "a confirmar"...
+export const BLANK = /^(?:[_.\-–—\s*/x]*|n\/?a|nd|s\/?i|sem informa[çc][ãa]o|n[ãa]o informad[oa]|n[ãa]o consta|a (?:confirmar|definir|preencher)|\?+|\(\s*\))$/i;
+const looksLabel = (t) => /^\s*[\p{L}][\p{L} ./()º°-]{1,40}:\s*/u.test(t);
+
+// "Rótulo: valor" (também em tabelas: "Rótulo | valor"). Campo em branco no documento fica como em branco
+// (e é registrado em "blank"), em vez de "roubar" o conteúdo da linha ou célula seguinte.
+function labeled(lines, labelRe, blanks) {
   const hits = [];
   lines.forEach((line, i) => {
     const parts = line.split(/\s*\|\s*/);
@@ -47,9 +53,12 @@ function labeled(lines, labelRe) {
       const m = p.match(new RegExp(`^\\s*(?:${labelRe})\\s*[:\\-–]?\\s*(.*)$`, 'i'));
       if (!m) continue;
       let value = m[1].trim();
-      if (!value && parts[k + 1]) value = parts[k + 1].trim();
-      if (!value && lines[i + 1] && lines[i + 1].length < 80) value = lines[i + 1].trim();
+      const hasColon = /:\s*/.test(p.slice(0, p.length - m[1].length));
+      if (!value && parts[k + 1] && !looksLabel(parts[k + 1])) value = parts[k + 1].trim();
+      if (!value && !hasColon && parts.length === 1 && lines[i + 1] && lines[i + 1].length < 80 && !looksLabel(lines[i + 1]) && !lines[i + 1].includes('|')) value = lines[i + 1].trim();
+      if (value && BLANK.test(value)) value = '';
       if (value) hits.push({ line: i, value });
+      else if (blanks) blanks.push({ line: i, label: p.split(':')[0].trim() });
     }
   });
   return hits;
@@ -60,12 +69,13 @@ const BIRTH_LABEL = '(?:data\\s+de\\s+nascimento|nascimento|nascido\\s+em|nascid
 const EVAL_LABEL = '(?:data\\s+da\\s+avalia[çc][ãa]o|data\\s+da\\s+reavalia[çc][ãa]o|data\\s+do\\s+relat[óo]rio|data\\s+do\\s+documento|avaliado\\s+em|avaliada\\s+em|per[íi]odo\\s+(?:de\\s+|da\\s+)?avalia[çc][ãa]o|data\\s+de\\s+emiss[ãa]o|data)';
 const GUARD_LABEL = '(m[ãa]e|pai|respons[áa]vel(?:\\s+legal)?|respons[áa]veis|genitora|genitor|av[óô]|tia|tio|filia[çc][ãa]o)';
 
-const cleanName = (v) => v.replace(/\s*(?:[-–,;(]|\bidade\b|\bdata\b|\bnasc|\bsexo\b|\bdn\b).*$/i, '').replace(/[^\p{L}\s'.-]/gu, '').replace(/\s+/g, ' ').trim();
+const cleanName = (v) => v.replace(/\s*(?:[-–,;(]|\bidade\b|\bdata\b|\bnasc|\bsexo\b|\bdn\b|\btel|\bcel|\bwhats).*$/i, '').replace(/[^\p{L}\s'.-]/gu, '').replace(/\s+/g, ' ').trim();
 const looksLikeName = (v) => v.length >= 3 && v.length <= 80 && /^[\p{Lu}]/u.test(v) && v.split(' ').length <= 8 && !/\b(anos|meses|terapia|avalia|relat|ocupacional)\b/i.test(v);
 
 export function identifyLocally(lines) {
-  const nameHits = labeled(lines, NAME_LABEL).map((h) => ({ ...h, value: cleanName(h.value) })).filter((h) => looksLikeName(h.value));
-  const birthHits = labeled(lines, BIRTH_LABEL).map((h) => ({ ...h, date: findDates(h.value)[0] })).filter((h) => h.date);
+  const blanks = [];
+  const nameHits = labeled(lines, NAME_LABEL, blanks).map((h) => ({ ...h, value: cleanName(h.value) })).filter((h) => looksLikeName(h.value));
+  const birthHits = labeled(lines, BIRTH_LABEL, blanks).map((h) => ({ ...h, date: findDates(h.value)[0] })).filter((h) => h.date);
   const evalHits = labeled(lines, EVAL_LABEL).map((h) => ({ ...h, date: findDates(h.value)[0] })).filter((h) => h.date && !birthHits.some((b) => b.line === h.line && b.date.iso === h.date.iso));
   const guardians = [];
   lines.forEach((line, i) => {
@@ -75,10 +85,11 @@ export function identifyLocally(lines) {
       const rel = norm(m[1]).replace(/\s+legal/, '');
       for (const raw of m[2].split(/\s+e\s+|;|,|\//)) {
         const n = cleanName(raw);
-        const paren = norm((raw.match(/\(([^)]+)\)/) || [])[1] || '');
+        const paren = norm((raw.match(/\(([\p{L} ]{3,})\)/u) || [])[1] || '');
         const r = paren || rel;
         const relation = /^(mae|genitora)\b/.test(r) ? 'mãe' : /^(pai|genitor)\b/.test(r) ? 'pai' : /^av[oó]/.test(r) ? r : /^ti[ao]\b/.test(r) ? r : paren || 'responsável';
-        if (looksLikeName(n) && !guardians.some((g) => norm(g.name) === norm(n))) guardians.push({ name: n, relation, line: i });
+        const phone = (line.match(/\(?\d{2}\)?\s*9?\d{4}[-\s]?\d{4}/) || [])[0] || '';
+        if (looksLikeName(n) && !guardians.some((g) => norm(g.name) === norm(n))) guardians.push({ name: n, relation, phone, line: i });
       }
     }
   });
@@ -93,12 +104,19 @@ export function identifyLocally(lines) {
     }
   }
   // Outros dados cadastrais que costumam estar na identificação.
-  const firstVal = (re, max = 200) => { const h = labeled(lines, re)[0]; return h ? h.value.replace(/\s+/g, ' ').trim().slice(0, max) : ''; };
+  const firstVal = (re, max = 200) => { const h = labeled(lines, re, blanks)[0]; return h ? h.value.replace(/\s+/g, ' ').trim().slice(0, max) : ''; };
   const school = firstVal('(?:escola|institui[çc][ãa]o\\s+de\\s+ensino|col[ée]gio|creche)', 160).replace(/\s*[-–|].*(s[ée]rie|ano|turma).*$/i, '');
   const diagnosis = firstVal('(?:diagn[óo]stico(?:\\s+(?:m[ée]dico|informado|cl[íi]nico))?|hip[óo]tese\\s+diagn[óo]stica|cid(?:-?10)?)', 300);
   const sexRaw = firstVal('(?:sexo|g[êe]nero)', 30).toLowerCase();
   const sex = /^f|femin/.test(sexRaw) ? 'Feminino' : /^m|mascul/.test(sexRaw) ? 'Masculino' : '';
+  const startHit = labeled(lines, '(?:in[íi]cio\\s+(?:do\\s+)?(?:acompanhamento|atendimento|tratamento|terapia)|data\\s+de\\s+in[íi]cio|em\\s+atendimento\\s+desde)', blanks).map((h) => findDates(h.value)[0]).find(Boolean);
+  const frequency = firstVal('(?:frequ[êe]ncia(?:\\s+(?:dos\\s+)?atendimentos?)?)', 120);
+  const phones = labeled(lines, '(?:telefone|celular|whats(?:app)?|contato)').map((h) => (h.value.match(/\(?\d{2}\)?\s*9?\d{4}[-\s]?\d{4}/) || [])[0]).filter(Boolean);
   return {
+    startDate: startHit?.iso || '',
+    frequency: frequency.length >= 3 ? frequency : '',
+    phones,
+    blank: [...new Set(blanks.map((b) => b.label))].slice(0, 20),
     school: school.length >= 3 ? school : '',
     diagnosis: diagnosis.length >= 2 ? diagnosis : '',
     sex,
