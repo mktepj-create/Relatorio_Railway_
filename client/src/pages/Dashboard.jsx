@@ -38,6 +38,12 @@ export default function Dashboard() {
           {d.counts.imports_review > 0 && (
             <Link to="/importar" className="banner warn" style={{ textDecoration: 'none' }}><span style={{ flex: 1 }}><b>{d.counts.imports_review} avaliação(ões) importada(s)</b> aguardando sua revisão antes de entrar no prontuário.</span><span className="btn sm">Revisar</span></Link>
           )}
+          {(d.counts.forms_answered > 0 || d.counts.forms_to_confer > 0 || d.counts.forms_to_approve > 0) && (
+            <Link to="/questionarios" className="banner ai" style={{ textDecoration: 'none', alignItems: 'center' }}>
+              <span style={{ flex: 1 }}><b>Questionários:</b> {[d.counts.forms_answered > 0 && `${d.counts.forms_answered} respondido(s) pela família aguardando você`, d.counts.forms_to_approve > 0 && `${d.counts.forms_to_approve} documento(s) preenchido(s) para aprovar`, d.counts.forms_to_confer > 0 && `${d.counts.forms_to_confer} documento(s) da biblioteca para conferir`].filter(Boolean).join(' · ')}.</span>
+              <span className="btn sm">Abrir</span>
+            </Link>
+          )}
           <div className="grid2" style={{ alignItems: 'start' }}>
             <section className="card">
               <div className="card-head"><h2>Continuar de onde parou</h2><Link to="/relatorios" className="btn ghost sm">Ver todos</Link></div>

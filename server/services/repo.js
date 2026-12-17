@@ -1,5 +1,6 @@
 // Acesso a dados com descriptografia e checagem de propriedade (cada profissional só acessa o que é seu).
 import { q, one } from '../db/pool.js';
+import { safeMime } from '../lib/fileType.js';
 import { open, seal, sha256, sealBuffer, openBuffer } from '../lib/crypto.js';
 import { notFound } from '../lib/http.js';
 
@@ -41,6 +42,7 @@ export const mapTemplate = (row) => plain(row);
 export const mapGeneric = (row) => plain(row);
 
 export async function saveFile(userId, { filename, mime, buffer }) {
+  mime = safeMime(buffer, filename, mime);
   const row = await one(
     'INSERT INTO files(owner_id, filename, mime, size, sha256, data) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id, mime, size, created_at',
     [userId, seal(filename), mime, buffer.length, sha256(buffer), sealBuffer(buffer)],

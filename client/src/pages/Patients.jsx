@@ -82,6 +82,7 @@ export function PatientForm({ patient, onClose, onSaved }) {
       <button className="btn primary" onClick={save} disabled={busy}>{busy ? 'Salvando…' : 'Salvar'}</button>
     </>}>
       <form onSubmit={save} className="stack">
+        {err && <div className="banner err" role="alert" ref={(el) => el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })}>{err}</div>}
         <div className="grid2">
           <Field label="Nome completo"><input className="input" value={f.name} onChange={(e) => set('name', e.target.value)} autoFocus /></Field>
           <Field label="Identificação (opcional)" hint="Código interno, iniciais ou número de prontuário."><input className="input" value={f.identifier} onChange={(e) => set('identifier', e.target.value)} /></Field>
@@ -133,7 +134,6 @@ export function PatientForm({ patient, onClose, onSaved }) {
             <span><b>Consentimento do responsável para uso de IA registrado</b><br /><small>Antes do envio, o nome da criança é substituído por um marcador e a data de nascimento não é enviada. Você pode exigir este consentimento em Configurações › IA e privacidade.</small></span></label>
           {f.consentAi?.granted && <div className="grid2 mt"><Field label="Data do consentimento"><input className="input" type="date" value={f.consentAi.date || ''} onChange={(e) => set('consentAi', { ...f.consentAi, date: e.target.value })} /></Field><Field label="Observação"><input className="input" value={f.consentAi.notes || ''} onChange={(e) => set('consentAi', { ...f.consentAi, notes: e.target.value })} placeholder="Ex.: termo assinado pela mãe" /></Field></div>}
         </div>
-        {err && <div className="banner err" role="alert">{err}</div>}
         <button type="submit" className="sr" tabIndex={-1} aria-hidden="true">Salvar</button>
       </form>
     </Modal>

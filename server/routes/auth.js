@@ -67,7 +67,7 @@ export function csrfGuard(req, _res, next) {
   next();
 }
 
-const loginLimiter = rateLimit({ windowMs: 15 * 60000, limit: 20, standardHeaders: true, legacyHeaders: false,
+const loginLimiter = rateLimit({ windowMs: 15 * 60000, limit: 20, standardHeaders: true, legacyHeaders: false, skipSuccessfulRequests: true, // só tentativas erradas contam
   message: { error: 'Muitas tentativas. Aguarde alguns minutos e tente novamente.' } });
 
 const passwordSchema = z.string().min(10, 'A senha deve ter pelo menos 10 caracteres').max(200);
@@ -145,6 +145,47 @@ authRouter.post('/password', requireAuth, ah(async (req, res) => {
   await q('DELETE FROM auth_sessions WHERE user_id=$1 AND id<>$2', [user.id, req.sessionId]);
   await audit(req, 'auth.password_changed', 'user', user.id);
   res.json({ ok: true });
+}));
+
+// ---------------- Recuperação de acesso (códigos de uso único, sem depender de e-mail)
+const ALPH = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const newCode = () => { const b = crypto.randomBytes(12); let s = ''; for (let i = 0; i < 12; i++) s += ALPH[b[i] % ALPH.length]; return `${s.slice(0, 4)}-${s.slice(4, 8)}-${s.slice(8)}`; };
+const normCode = (c) => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const codeHash = (userId, c) => sha256(`${userId}:${normCode(c)}`);
+
+authRouter.get('/recovery-codes', requireAuth, ah(async (req, res) => {
+  const r = await one('SELECT count(*) FILTER (WHERE used_at IS NULL)::int active, max(created_at) created_at FROM recovery_codes WHERE user_id=$1', [req.user.id]);
+  res.json(r);
+}));
+
+authRouter.post('/recovery-codes', requireAuth, ah(async (req, res) => {
+  const body = parse(z.object({ current: z.string().min(1, 'Informe a senha atual') }), req.body);
+  const user = await one('SELECT * FROM users WHERE id=$1', [req.user.id]);
+  if (!(await bcrypt.compare(body.current, user.password_hash))) throw new AppError(400, 'Senha atual incorreta.');
+  const codes = Array.from({ length: 8 }, newCode);
+  await q('DELETE FROM recovery_codes WHERE user_id=$1', [user.id]);
+  for (const c of codes) await q('INSERT INTO recovery_codes(user_id, code_hash) VALUES ($1,$2)', [user.id, codeHash(user.id, c)]);
+  await audit(req, 'auth.recovery_codes', 'user', user.id);
+  res.json({ codes });
+}));
+
+authRouter.post('/recover', loginLimiter, ah(async (req, res) => {
+  const body = parse(z.object({ email: z.string().trim().toLowerCase().email(), code: z.string().min(8).max(40), next: passwordSchema }), req.body);
+  const user = await one('SELECT * FROM users WHERE email=$1', [body.email]);
+  const row = user && await one('SELECT id FROM recovery_codes WHERE user_id=$1 AND code_hash=$2 AND used_at IS NULL', [user.id, codeHash(user.id, body.code)]);
+  if (!row) {
+    await audit(req, 'auth.recover_failed', 'user', user?.id || null, { email_hash: sha256(body.email).slice(0, 12) });
+    throw new AppError(400, 'E-mail ou código de recuperação inválido (cada código só pode ser usado uma vez).');
+  }
+  assertStrong(body.next, { email: user.email, name: user.name });
+  await q('UPDATE recovery_codes SET used_at=now() WHERE id=$1', [row.id]);
+  await q('UPDATE users SET password_hash=$2, password_weak=false, failed_attempts=0, locked_until=NULL, updated_at=now() WHERE id=$1', [user.id, await bcrypt.hash(body.next, 12)]);
+  await q('DELETE FROM auth_sessions WHERE user_id=$1', [user.id]);
+  req.user = user;
+  await audit(req, 'auth.password_recovered', 'user', user.id);
+  await createSession(req, res, user);
+  const left = await one('SELECT count(*)::int n FROM recovery_codes WHERE user_id=$1 AND used_at IS NULL', [user.id]);
+  res.json({ user: publicUser({ ...user, password_weak: false }), codesLeft: left.n });
 }));
 
 authRouter.get('/sessions', requireAuth, ah(async (req, res) => {

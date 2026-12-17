@@ -16,3 +16,5 @@ BASE="http://localhost:$PORT" node tests/e2e-assistant.mjs
 BASE="http://localhost:$PORT" FIXTURES="${FIXTURES:-tests/fixtures}" node tests/e2e-imports.mjs
 BASE="http://localhost:$PORT" FIXTURES="${FIXTURES:-tests/fixtures}" node tests/e2e-consolidation.mjs
 BASE="http://localhost:$PORT" node tests/e2e-forms.mjs
+# Interface em navegador real (opcional: precisa do Chrome/Chromium).
+if [ -x "${CHROME_PATH:-/usr/bin/google-chrome}" ]; then BASE="http://localhost:$PORT" node tests/ui-e2e.mjs; fi

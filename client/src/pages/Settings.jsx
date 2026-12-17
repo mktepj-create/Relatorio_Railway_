@@ -154,7 +154,42 @@ function Security() {
         ))}
         <small className="muted">Sessões expiram após inatividade e têm duração máxima definida no servidor.</small>
       </section>
+      <RecoveryCodes />
     </div>
+  );
+}
+
+function RecoveryCodes() {
+  const [st, setSt] = useState(null);
+  const [pw, setPw] = useState('');
+  const [codes, setCodes] = useState(null);
+  const [busy, run] = useAction();
+  const toast = useToast();
+  const load = () => get('/auth/recovery-codes').then(setSt).catch(() => {});
+  useEffect(() => { load(); }, []);
+  const txt = codes ? `Códigos de recuperação — Relatórios TO\nGerados em ${new Date().toLocaleString('pt-BR')}\nCada código vale uma única vez. Guarde em local seguro.\n\n${codes.join('\n')}\n` : '';
+  return (
+    <section className="card stack">
+      <h2 className="row"><KeyRound size={19} />Códigos de recuperação</h2>
+      <p className="ink2" style={{ margin: 0 }}>Permitem redefinir a senha pela tela de login (“Esqueci minha senha”) caso você a esqueça. Gere, imprima ou guarde num gerenciador de senhas.</p>
+      {st && <div className={`banner ${st.active ? 'ok' : 'warn'}`}>{st.active ? `${st.active} código(s) disponível(is) — gerados em ${fmtDateTime(st.created_at)}.` : 'Nenhum código gerado ainda: se esquecer a senha, só quem administra o servidor poderá redefini-la.'}</div>}
+      {codes ? (
+        <div className="stack tight">
+          <div className="banner warn">Estes códigos aparecem só agora. Gerar novos invalida os anteriores.</div>
+          <pre style={{ margin: 0, padding: 12, background: 'var(--panel-2)', borderRadius: 10, fontSize: 15, columns: 2 }}>{codes.join('\n')}</pre>
+          <div className="row">
+            <button className="btn sm" onClick={async () => { try { await navigator.clipboard.writeText(txt); toast('Códigos copiados.'); } catch { toast('Não foi possível copiar.', 'err'); } }}>Copiar</button>
+            <button className="btn sm" onClick={() => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: 'text/plain' })); a.download = 'codigos-de-recuperacao.txt'; a.click(); URL.revokeObjectURL(a.href); }}>Baixar .txt</button>
+            <button className="btn sm ghost" onClick={() => { setCodes(null); load(); }}>Pronto, guardei</button>
+          </div>
+        </div>
+      ) : (
+        <div className="row">
+          <input className="input" style={{ maxWidth: 240 }} type="password" placeholder="Senha atual" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="current-password" />
+          <button className="btn" disabled={!pw || !!busy} onClick={() => run('rc', async () => { const r = await post('/auth/recovery-codes', { current: pw }); setPw(''); setCodes(r.codes); })}>{st?.active ? 'Gerar novos códigos' : 'Gerar códigos'}</button>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -198,7 +233,7 @@ function DataSettings({ s, set, save }) {
 }
 
 const ACTIONS = {
-  'auth.login': 'Entrada no sistema', 'auth.logout': 'Saída', 'auth.login_failed': 'Tentativa de acesso recusada', 'auth.setup': 'Configuração inicial', 'auth.password_changed': 'Senha alterada', 'auth.sessions_revoked': 'Sessões encerradas',
+  'auth.login': 'Entrada no sistema', 'auth.logout': 'Saída', 'auth.login_failed': 'Tentativa de acesso recusada', 'auth.setup': 'Configuração inicial', 'auth.password_changed': 'Senha alterada', 'auth.sessions_revoked': 'Sessões encerradas', 'auth.recovery_codes': 'Códigos de recuperação gerados', 'auth.password_recovered': 'Senha redefinida com código de recuperação', 'auth.recover_failed': 'Tentativa de recuperação recusada', 'auth.password_reset_admin': 'Senha redefinida pelo administrador',
   'patient.create': 'Criança cadastrada', 'patient.update': 'Cadastro alterado', 'patient.archive': 'Prontuário arquivado', 'patient.unarchive': 'Prontuário reativado', 'patient.delete_permanent': 'Prontuário excluído definitivamente', 'patient.file_upload': 'Documento anexado', 'patient.file_delete': 'Documento excluído',
   'report.create': 'Relatório criado', 'report.generate': 'Relatório gerado', 'report.review': 'Revisão executada', 'report.approve': 'Relatório aprovado', 'report.reopen': 'Relatório reaberto', 'report.export': 'Relatório exportado', 'report.delete': 'Relatório excluído', 'report.analyze': 'Análise clínica executada', 'report.version_saved': 'Versão salva', 'report.version_restored': 'Versão restaurada', 'report.meta_update': 'Detalhes do relatório alterados',
   'template.create': 'Modelo enviado', 'template.update': 'Modelo alterado', 'template.delete': 'Modelo excluído', 'template.reprocess': 'Modelo reanalisado',

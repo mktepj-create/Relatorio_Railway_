@@ -146,6 +146,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .banner.ai { background: var(--ai-soft); border-color: transparent; }
 .banner.ok { background: var(--ok-soft); border-color: transparent; color: var(--ok); }
 .banner > svg { flex: none; margin-top: 2px; }
+@media (max-width: 600px) { .banner.stack-sm { flex-direction: column; align-items: stretch; } .banner.stack-sm > .btn { align-self: flex-start; } }
 details.banner { display: block; }
 
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; margin-bottom: 18px; }

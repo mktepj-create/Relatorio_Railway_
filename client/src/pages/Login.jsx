@@ -5,6 +5,7 @@ import { Field } from '../ui.jsx';
 export default function Login({ status, onDone }) {
   const setup = status.needsSetup;
   const [f, setF] = useState({ email: '', password: '', name: '', code: '', confirm: '' });
+  const [recover, setRecover] = useState(false);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
@@ -12,10 +13,12 @@ export default function Login({ status, onDone }) {
   const submit = async (e) => {
     e.preventDefault();
     setErr('');
-    if (setup && f.password !== f.confirm) return setErr('As senhas não conferem.');
+    if ((setup || recover) && f.password !== f.confirm) return setErr('As senhas não conferem.');
     setBusy(true);
     try {
-      const r = setup
+      const r = recover
+        ? await post('/auth/recover', { email: f.email, code: f.code, next: f.password })
+        : setup
         ? await post('/auth/setup', { code: f.code, name: f.name, email: f.email, password: f.password })
         : await post('/auth/login', { email: f.email, password: f.password });
       onDone(r.user);
@@ -46,15 +49,18 @@ export default function Login({ status, onDone }) {
       </section>
       <section className="auth-form">
         <form onSubmit={submit} noValidate>
-          <div><h2>{setup ? 'Configuração inicial' : 'Entrar'}</h2><p className="ink2" style={{ marginTop: 4 }}>{setup ? 'Crie a conta da terapeuta responsável. O código de configuração é a variável SETUP_CODE definida no servidor.' : 'Acesso restrito à profissional responsável.'}</p></div>
+          <div><h2>{setup ? 'Configuração inicial' : recover ? 'Recuperar acesso' : 'Entrar'}</h2><p className="ink2" style={{ marginTop: 4 }}>{setup ? 'Crie a conta da terapeuta responsável. O código de configuração é a variável SETUP_CODE definida no servidor.' : recover ? 'Use um dos códigos de recuperação gerados em Configurações › Segurança. Cada código vale uma vez.' : 'Acesso restrito à profissional responsável.'}</p></div>
           {setup && !status.setupEnabled && <div className="banner err">A configuração inicial está desativada: defina SETUP_CODE nas variáveis do servidor e reinicie.</div>}
           {setup && <Field label="Código de configuração"><input className="input" value={f.code} onChange={set('code')} autoComplete="off" required /></Field>}
           {setup && <Field label="Nome completo"><input className="input" value={f.name} onChange={set('name')} autoComplete="name" required /></Field>}
           <Field label="E-mail"><input className="input" type="email" value={f.email} onChange={set('email')} autoComplete="username" required /></Field>
-          <Field label="Senha" hint={setup ? 'Mínimo de 10 caracteres.' : undefined}><input className="input" type="password" value={f.password} onChange={set('password')} autoComplete={setup ? 'new-password' : 'current-password'} required /></Field>
-          {setup && <Field label="Confirme a senha"><input className="input" type="password" value={f.confirm} onChange={set('confirm')} autoComplete="new-password" required /></Field>}
+          {recover && <Field label="Código de recuperação" hint="Formato XXXX-XXXX-XXXX"><input className="input" value={f.code} onChange={set('code')} autoComplete="one-time-code" autoCapitalize="characters" required /></Field>}
+          <Field label={recover ? 'Nova senha' : 'Senha'} hint={setup || recover ? 'Mínimo de 10 caracteres; prefira uma frase longa.' : undefined}><input className="input" type="password" value={f.password} onChange={set('password')} autoComplete={setup || recover ? 'new-password' : 'current-password'} required /></Field>
+          {(setup || recover) && <Field label="Confirme a senha"><input className="input" type="password" value={f.confirm} onChange={set('confirm')} autoComplete="new-password" required /></Field>}
           {err && <div className="banner err" role="alert">{err}</div>}
-          <button className="btn primary block" disabled={busy}>{busy ? 'Aguarde…' : setup ? 'Criar conta e entrar' : 'Entrar'}</button>
+          <button className="btn primary block" disabled={busy}>{busy ? 'Aguarde…' : setup ? 'Criar conta e entrar' : recover ? 'Redefinir senha e entrar' : 'Entrar'}</button>
+          {!setup && <button type="button" className="btn ghost block" onClick={() => { setRecover(!recover); setErr(''); }}>{recover ? 'Voltar para o login' : 'Esqueci minha senha'}</button>}
+          {recover && <p className="muted" style={{ fontSize: 13, margin: 0 }}>Sem códigos? Quem administra o servidor pode gerar uma senha temporária com <code>node scripts/reset-password.mjs seu@email</code>.</p>}
         </form>
       </section>
     </div>

@@ -92,3 +92,10 @@ CREATE TABLE form_learning (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX form_learning_owner ON form_learning(owner_id, kind, created_at DESC);
+
+-- Índices de consulta (acompanhamento e painel).
+CREATE INDEX IF NOT EXISTS form_requests_patient ON form_requests(owner_id, patient_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS form_responses_request ON form_responses(request_id);
+CREATE INDEX IF NOT EXISTS form_responses_version ON form_responses(version_id);
+CREATE INDEX IF NOT EXISTS form_outputs_response ON form_outputs(response_id, seq DESC);
+CREATE INDEX IF NOT EXISTS form_versions_template ON form_versions(template_id, version DESC);

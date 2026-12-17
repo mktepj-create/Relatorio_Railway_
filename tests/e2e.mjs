@@ -351,6 +351,13 @@ await step('Prontuário: linha do tempo e documentos anteriores', async () => {
   const f = ok(await api('POST', `/api/patients/${S.patient.id}/files`, undefined, { form: uploadForm(path.join(FIX, 'modelo_avaliacao.pdf'), { title: 'Laudo neuropediátrico', docDate: '2025-11-03' }, 'application/pdf') }), 201);
   const dl = await api('GET', `/api/files/${f.file_id}`, undefined, { raw: true });
   assert.equal(dl.status, 200);
+  // Segurança de uploads: tipo verificado pelo conteúdo, nunca servido como página.
+  fs.writeFileSync('/tmp/falso.pdf', 'MZ\x90\x00 executável disfarçado'); fs.writeFileSync('/tmp/pagina.html', '<script>alert(1)</script>');
+  assert.equal((await api('POST', `/api/patients/${S.patient.id}/files`, undefined, { form: uploadForm('/tmp/falso.pdf', {}, 'application/pdf') })).status, 400);
+  assert.equal((await api('POST', `/api/patients/${S.patient.id}/files`, undefined, { form: uploadForm('/tmp/pagina.html', {}, 'text/html') })).status, 400);
+  const inl = await api('GET', `/api/files/${f.file_id}?inline=1`, undefined, { raw: true });
+  assert.equal(inl.headers.get('content-type'), 'application/pdf');
+  assert.match(inl.headers.get('content-security-policy') || '', /default-src 'none'/);
   const tl = ok(await api('GET', `/api/patients/${S.patient.id}/timeline`));
   for (const t of ['report', 'session', 'goal', 'document', 'comparison']) assert.ok(tl.some((i) => i.type === t), t);
 });
@@ -429,6 +436,26 @@ await step('Troca de senha encerra outras sessões', async () => {
   ok(await api('POST', '/api/auth/password', { current: 'senhaSegura123', next: 'novaSenhaSegura1' }));
   ok(await api('POST', '/api/auth/logout', {}));
   ok(await api('POST', '/api/auth/login', { email: 'maria@clinica.com', password: 'novaSenhaSegura1' }));
+});
+
+await step('Recuperação de acesso com código de uso único (sem e-mail)', async () => {
+  assert.equal((await api('POST', '/api/auth/recovery-codes', { current: 'errada' })).status, 400);
+  const { codes } = ok(await api('POST', '/api/auth/recovery-codes', { current: 'novaSenhaSegura1' }));
+  assert.equal(codes.length, 8);
+  assert.match(codes[0], /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+  assert.equal(ok(await api('GET', '/api/auth/recovery-codes')).active, 8);
+  ok(await api('POST', '/api/auth/logout', {}));
+  assert.equal((await api('POST', '/api/auth/recover', { email: 'maria@clinica.com', code: 'AAAA-BBBB-CCCC', next: 'Recuperada-com-codigo-1' })).status, 400);
+  assert.equal((await api('POST', '/api/auth/recover', { email: 'maria@clinica.com', code: codes[1], next: '1234567890' })).status, 400, 'senha fraca recusada');
+  const r = ok(await api('POST', '/api/auth/recover', { email: 'maria@clinica.com', code: codes[1].toLowerCase().replace(/-/g, ' '), next: 'Recuperada-com-codigo-1' }));
+  assert.equal(r.codesLeft, 7);
+  assert.equal(ok(await api('GET', '/api/auth/status')).user.email, 'maria@clinica.com');
+  ok(await api('POST', '/api/auth/logout', {}));
+  assert.equal((await api('POST', '/api/auth/recover', { email: 'maria@clinica.com', code: codes[1], next: 'Outra-senha-longa-22' })).status, 400, 'código reutilizado');
+  const pc = new pg.Client({ connectionString: process.env.DATABASE_URL }); await pc.connect(); const rows = (await pc.query('SELECT code_hash FROM recovery_codes')).rows; await pc.end();
+  assert.ok(rows.every((x) => !codes.some((c) => x.code_hash.includes(c.replace(/-/g, '')))), 'códigos guardados em texto');
+  ok(await api('POST', '/api/auth/login', { email: 'maria@clinica.com', password: 'Recuperada-com-codigo-1' }));
+  ok(await api('POST', '/api/auth/password', { current: 'Recuperada-com-codigo-1', next: 'novaSenhaSegura1' }));
 });
 
 await step('Privacidade: nenhum nome da criança, responsável ou escola chegou à IA', async () => {

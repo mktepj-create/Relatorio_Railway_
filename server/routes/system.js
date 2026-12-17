@@ -33,6 +33,11 @@ systemRouter.get('/dashboard', ah(async (req, res) => {
     q(`SELECT count(*)::int n FROM attendances WHERE owner_id=$1 AND session_date >= (current_date - 30)`, [uid]),
     q(`SELECT count(*)::int n FROM imports WHERE owner_id=$1 AND status='revisao'`, [uid]),
   ]);
+  // Questionários: o que precisa da terapeuta (respostas novas, documentos a conferir, documentos preenchidos a aprovar).
+  const forms = await one(`SELECT
+      (SELECT count(*)::int FROM form_responses r WHERE r.owner_id=$1 AND r.status='concluido' AND NOT EXISTS (SELECT 1 FROM form_outputs o WHERE o.response_id=r.id)) answered,
+      (SELECT count(*)::int FROM form_versions WHERE owner_id=$1 AND status='conferencia') to_confer,
+      (SELECT count(*)::int FROM (SELECT DISTINCT ON (response_id) approved_at, audit_status FROM form_outputs WHERE owner_id=$1 ORDER BY response_id, seq DESC) o WHERE o.approved_at IS NULL) to_approve`, [uid]).catch(() => ({ answered: 0, to_confer: 0, to_approve: 0 }));
   const byStatus = Object.fromEntries(reports.rows.map((r) => [r.status, r.n]));
   const pname = (d) => { const p = open(d); return p.name || p.identifier; };
   const months = settings.reassessmentMonths || 6;
@@ -44,7 +49,7 @@ systemRouter.get('/dashboard', ah(async (req, res) => {
     return due ? { patient_id: r.id, name: pname(r.data), due, source, overdue: new Date(`${due}T23:59:59`) < today } : null;
   }).filter(Boolean).filter((x) => (new Date(`${x.due}T12:00:00`) - today) / 86400000 <= 90).sort((a, b) => a.due.localeCompare(b.due));
   res.json({
-    counts: { patients: patients.rows.length, rascunho: byStatus.rascunho || 0, em_revisao: byStatus.em_revisao || 0, aprovado: byStatus.aprovado || 0, sessions30: sessions.rows[0].n, imports_review: imports.rows[0].n },
+    counts: { patients: patients.rows.length, rascunho: byStatus.rascunho || 0, em_revisao: byStatus.em_revisao || 0, aprovado: byStatus.aprovado || 0, sessions30: sessions.rows[0].n, imports_review: imports.rows[0].n, forms_answered: forms.answered, forms_to_confer: forms.to_confer, forms_to_approve: forms.to_approve },
     recent: recent.rows.map((r) => ({ id: r.id, kind: r.kind, status: r.status, assessment_date: r.assessment_date, updated_at: r.updated_at, title: open(r.data).title, patient_id: r.patient_id, patient_name: pname(r.pdata) })),
     upcoming: up,
     documents: docs.rows.map((d) => ({ action: d.action, at: d.at, report_id: d.entity_id, kind: kindLabel(d.kind), format: d.meta?.format, patient_id: d.patient_id, patient_name: pname(d.pdata) })),

@@ -9,6 +9,10 @@ export function deterministicChecks({ report, template }) {
   const sections = report.content?.sections || [];
   const push = (i) => issues.push({ origin: 'sistema', severity: 'média', replacement: '', excerpt: '', ...i });
 
+  const v = report.values || {};
+  if (v['periodo.inicio'] && v['periodo.fim'] && v['periodo.fim'] < v['periodo.inicio']) {
+    push({ category: 'contradicao', severity: 'alta', section_key: '', excerpt: '', problem: `O fim do período avaliado (${v['periodo.fim'].split('-').reverse().join('/')}) está antes do início (${v['periodo.inicio'].split('-').reverse().join('/')}).`, suggestion: 'Corrija as datas na etapa Período do preenchimento.' });
+  }
   if (!sections.length) {
     push({ category: 'informacao_ausente', severity: 'alta', section_key: '', problem: 'O documento ainda não foi gerado ou está vazio.', suggestion: 'Gere o relatório antes de revisar.' });
     return issues;

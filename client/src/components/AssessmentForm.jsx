@@ -102,7 +102,12 @@ function FieldRenderer({ f, value, onChange, rep, values, update, locked }) {
     case 'line':
       return <Field label={f.label}><input className="input" value={value || ''} onChange={(e) => onChange(e.target.value)} />{ref}</Field>;
     case 'date':
-      return <Field label={f.label}><input className="input" type="date" value={value || ''} onChange={(e) => onChange(e.target.value)} style={{ maxWidth: 220 }} /></Field>;
+      return (
+        <Field label={f.label}>
+          <input className="input" type="date" value={value || ''} onChange={(e) => onChange(e.target.value)} style={{ maxWidth: 220 }} aria-invalid={f.key === 'periodo.fim' && value && values['periodo.inicio'] && value < values['periodo.inicio'] ? true : undefined} />
+          {f.key === 'periodo.fim' && value && values['periodo.inicio'] && value < values['periodo.inicio'] && <small style={{ color: 'var(--err)' }}>O fim do período está antes do início. Confira as datas.</small>}
+        </Field>
+      );
     case 'select':
       return <div className="field"><span className="label">{f.label}</span><Chips options={f.options} value={value || ''} onChange={onChange} single />{ref}</div>;
     case 'chips':

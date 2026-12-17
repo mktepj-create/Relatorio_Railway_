@@ -68,7 +68,7 @@ function ImportList() {
       <div className="page-head">
         <div><h1>Importar avaliações</h1><p>Traga avaliações que você já realizou (PDF, Word, fotos ou digitalizações). Você revisa tudo antes de salvar.</p></div>
       </div>
-      <div className="banner ai" style={{ marginBottom: 16, alignItems: 'center' }}>
+      <div className="banner ai stack-sm" style={{ marginBottom: 16, alignItems: 'center' }}>
         <span style={{ flex: 1 }}><b>Quer um único relatório com todos os documentos de uma criança?</b> Use o relatório final: a criança é identificada pelos documentos e, se ainda não tiver cadastro, é cadastrada automaticamente.</span>
         <button className="btn primary sm" onClick={() => setCons(true)}>Relatório final da criança</button>
       </div>

@@ -1,4 +1,5 @@
 import express from 'express';
+import { sniffFile, INLINE_SAFE } from '../lib/fileType.js';
 import multer from 'multer';
 import { z } from 'zod';
 import { q, one, tx } from '../db/pool.js';
@@ -144,7 +145,9 @@ patientsRouter.get('/:id/files', ah(async (req, res) => {
 patientsRouter.post('/:id/files', upload.single('file'), ah(async (req, res) => {
   const p = await getPatient(req.user.id, req.params.id);
   if (!req.file) throw badRequest('Selecione um arquivo.');
-  const filename = Buffer.from(req.file.originalname, 'latin1').toString('utf8');
+  const filename = Buffer.from(req.file.originalname, 'latin1').toString('utf8').replace(/[\\/]+/g, '_').replace(/^\.+/, '').slice(0, 200) || 'arquivo';
+  const kind = sniffFile(req.file.buffer, filename)?.kind;
+  if (!['pdf', 'image', 'office', 'text'].includes(kind)) throw badRequest('Formato não aceito. Envie PDF, Word, ODT, RTF, TXT ou imagem (JPG, PNG, WEBP, TIFF, HEIC).');
   const f = await saveFile(req.user.id, { filename, mime: req.file.mimetype, buffer: req.file.buffer });
   const meta = { filename, title: String(req.body.title || filename).slice(0, 200), description: String(req.body.description || '').slice(0, 2000) };
   const docDate = /^\d{4}-\d{2}-\d{2}$/.test(req.body.docDate || '') ? req.body.docDate : null;
@@ -179,8 +182,12 @@ export const filesRouter = express.Router();
 filesRouter.get('/:id', ah(async (req, res) => {
   const f = await getFile(req.user.id, req.params.id);
   await audit(req, 'file.download', 'file', f.id);
-  res.setHeader('Content-Type', f.mime || 'application/octet-stream');
-  res.setHeader('Content-Disposition', `${req.query.inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.filename)}`);
+  // Só PDF e imagens abrem no navegador; o resto sempre baixa. Nada servido aqui executa script.
+  const mime = INLINE_SAFE.test(f.mime || '') || /^(application|font|text\/plain)/.test(f.mime || '') ? f.mime : 'application/octet-stream';
+  const inline = req.query.inline && INLINE_SAFE.test(mime);
+  res.setHeader('Content-Type', mime || 'application/octet-stream');
+  res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.filename)}`);
+  res.setHeader('Content-Security-Policy', mime === 'application/pdf' ? "default-src 'none'; frame-ancestors 'self'" : "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox; frame-ancestors 'self'");
   res.setHeader('Cache-Control', 'private, no-store');
   res.send(f.buffer);
 }));
