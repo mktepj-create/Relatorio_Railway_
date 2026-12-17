@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { UserPlus, Users, Plus, Trash2 } from 'lucide-react';
+import { UserPlus, Users, Plus, Trash2 , FileUp} from 'lucide-react';
+import ConsolidatedFromFiles from '../components/ConsolidatedFromFiles.jsx';
 import { get, post, put, fmtDate } from '../api.js';
 import { ageAt } from '@shared/schema.js';
 import { Modal, Field, Empty, Skeleton, AutoTextarea, useToast } from '../ui.jsx';
@@ -11,6 +12,7 @@ export default function Patients() {
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('ativo');
   const [form, setForm] = useState(false);
+  const [cons, setCons] = useState(false);
   const nav = useNavigate();
   const toast = useToast();
   useEffect(() => { setList(null); get(`/patients?status=${status}`).then(setList).catch((e) => toast(e, 'err')); }, [status]);
@@ -20,8 +22,9 @@ export default function Patients() {
     <>
       <div className="page-head">
         <div><h1>Crianças</h1><p>Prontuários individuais com avaliações, relatórios, atendimentos e objetivos.</p></div>
-        <button className="btn primary" onClick={() => setForm(true)}><UserPlus size={18} />Nova criança</button>
+        <div className="row"><button className="btn" onClick={() => setCons(true)} title="Envie os documentos: a criança é cadastrada automaticamente"><FileUp size={18} />Cadastrar pelos documentos</button><button className="btn primary" onClick={() => setForm(true)}><UserPlus size={18} />Nova criança</button></div>
       </div>
+      {cons && <ConsolidatedFromFiles onClose={() => setCons(false)} />}
       <div className="card">
         <div className="row" style={{ marginBottom: 10 }}>
           <input className="input" style={{ maxWidth: 360 }} placeholder="Filtrar por nome, identificação ou responsável" value={q} onChange={(e) => setQ(e.target.value)} />

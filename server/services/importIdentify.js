@@ -92,7 +92,16 @@ export function identifyLocally(lines) {
       }
     }
   }
+  // Outros dados cadastrais que costumam estar na identificação.
+  const firstVal = (re, max = 200) => { const h = labeled(lines, re)[0]; return h ? h.value.replace(/\s+/g, ' ').trim().slice(0, max) : ''; };
+  const school = firstVal('(?:escola|institui[çc][ãa]o\\s+de\\s+ensino|col[ée]gio|creche)', 160).replace(/\s*[-–|].*(s[ée]rie|ano|turma).*$/i, '');
+  const diagnosis = firstVal('(?:diagn[óo]stico(?:\\s+(?:m[ée]dico|informado|cl[íi]nico))?|hip[óo]tese\\s+diagn[óo]stica|cid(?:-?10)?)', 300);
+  const sexRaw = firstVal('(?:sexo|g[êe]nero)', 30).toLowerCase();
+  const sex = /^f|femin/.test(sexRaw) ? 'Feminino' : /^m|mascul/.test(sexRaw) ? 'Masculino' : '';
   return {
+    school: school.length >= 3 ? school : '',
+    diagnosis: diagnosis.length >= 2 ? diagnosis : '',
+    sex,
     childName: nameHits[0]?.value || '',
     childNameLine: nameHits[0]?.line ?? null,
     birthDate: birthHits[0] ? { iso: birthHits[0].date.iso, raw: birthHits[0].date.raw, line: birthHits[0].line } : null,

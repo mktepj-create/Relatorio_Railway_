@@ -4,6 +4,7 @@ import { FileUp, FileText, AlertTriangle, Info, CheckCircle2, RefreshCw, Trash2,
 import { get, post, uploadMany, download, fmtDate, fmtDateTime } from '../api.js';
 import { REPORT_KINDS, kindLabel } from '@shared/schema.js';
 import { Modal, Field, Empty, Skeleton, AutoTextarea, Spinner, useAction, useConfirm, useToast, useDebounced } from '../ui.jsx';
+import ConsolidatedFromFiles from '../components/ConsolidatedFromFiles.jsx';
 
 const ACCEPT = '.pdf,.docx,.doc,.odt,.rtf,.txt,.png,.jpg,.jpeg,.webp,.tif,.tiff,.heic,.bmp';
 const STATUS = { processando: 'Lendo o documento…', revisao: 'Aguardando sua revisão', concluido: 'Importada', erro: 'Não foi possível ler' };
@@ -22,6 +23,7 @@ function ImportList() {
   const [patientId, setPatientId] = useState(params.get('crianca') || '');
   const [vision, setVision] = useState(false);
   const [drag, setDrag] = useState(false);
+  const [cons, setCons] = useState(false);
   const [busy, run] = useAction();
   const toast = useToast();
   const confirm = useConfirm();
@@ -66,6 +68,11 @@ function ImportList() {
       <div className="page-head">
         <div><h1>Importar avaliações</h1><p>Traga avaliações que você já realizou (PDF, Word, fotos ou digitalizações). Você revisa tudo antes de salvar.</p></div>
       </div>
+      <div className="banner ai" style={{ marginBottom: 16, alignItems: 'center' }}>
+        <span style={{ flex: 1 }}><b>Quer um único relatório com todos os documentos de uma criança?</b> Use o relatório consolidado: a criança é identificada pelos documentos e, se ainda não tiver cadastro, é cadastrada automaticamente.</span>
+        <button className="btn primary sm" onClick={() => setCons(true)}>Relatório consolidado</button>
+      </div>
+      {cons && <ConsolidatedFromFiles onClose={() => setCons(false)} />}
       <div className="grid2 imp-top" style={{ alignItems: 'start' }}>
         <section className={`card dropzone ${drag ? 'over' : ''}`}
           onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}

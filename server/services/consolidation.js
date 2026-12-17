@@ -96,6 +96,10 @@ export async function processSource(userId, id) {
     if (row.kind === 'relatorio') {
       const origin = await getReport(userId, row.origin_report_id);
       lines = reportText(origin).replace(/\r/g, '').split('\n').map((l) => l.trimEnd());
+    } else if (src.pre?.lines?.length) {
+      // Texto já extraído no envio (identificação da criança): não lê o arquivo de novo.
+      lines = src.pre.lines; method = src.pre.method; ocrConfidence = src.pre.ocrConfidence;
+      warnings.push(...(src.pre.warnings || []));
     } else {
       const file = await getFile(userId, row.file_id);
       const r = await extractWithVision(userId, file, { allowVision: !!src.allowVision, aiReady });
@@ -189,7 +193,7 @@ export async function processSource(userId, id) {
       lines, method, ocrConfidence, local: { childName: local.childName, birthDate: local.birthDate?.iso || null }, patient_check: patientCheck,
       extraction, coverage, warnings, document_type: first.document_type, author_role: first.author_role,
       counts: { items: items.filter((x) => x.verified).length, scores: scores.filter((x) => x.verified).length, conclusions: conclusions.filter((x) => x.verified).length, discarded: unv + badScores.length },
-      error: null, read_at: new Date().toISOString(),
+      error: null, read_at: new Date().toISOString(), pre: null,
     }, { status: 'lido', doc_date: docDate });
     if (src.patient_file_id && docDate) await q('UPDATE patient_files SET doc_date=coalesce(doc_date,$3) WHERE id=$1 AND owner_id=$2', [src.patient_file_id, userId, docDate]);
   } catch (e) {
@@ -322,4 +326,51 @@ export function consolidationChecks({ report, sources, corpus }) {
     }
   }
   return issues;
+}
+
+// ---------------- criança a partir dos documentos ----------------
+// Decide, só com o que está escrito nos documentos (sem IA), se a criança já está cadastrada ou se deve ser cadastrada.
+export async function resolvePatientFromDocs(userId, idents) {
+  const { matchPatients } = await import('./importIdentify.js');
+  const withName = idents.filter((i) => i.local?.childName);
+  if (!withName.length) return { error: 'Não encontrei o nome da criança em nenhum dos documentos. Escolha a criança no prontuário e envie os documentos por lá.' };
+  const groups = new Map();
+  for (const i of withName) {
+    const key = normalizeForCompare(i.local.childName).split(' ').filter((t) => !STOP.has(t)).slice(0, 2).join(' ');
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(i);
+  }
+  const ordered = [...groups.values()].sort((a, b) => b.length - a.length || Math.max(...b.map((x) => x.local.childName.length)) - Math.max(...a.map((x) => x.local.childName.length)));
+  const main = ordered[0];
+  const mostCommon = (arr) => { const c = {}; for (const v of arr.filter(Boolean)) c[v] = (c[v] || 0) + 1; return Object.entries(c).sort((a, b) => b[1] - a[1] || b[0].length - a[0].length)[0]?.[0] || ''; };
+  const name = mostCommon(main.map((i) => i.local.childName));
+  const birthDate = mostCommon(main.map((i) => i.local.birthDate?.iso));
+  const guardians = [];
+  for (const i of main) for (const g of i.local.guardians || []) if (!guardians.some((x) => normalizeForCompare(x.name) === normalizeForCompare(g.name))) guardians.push({ name: g.name, relation: g.relation || '', phone: '', email: '' });
+  const pick = (k) => main.map((i) => i.local[k]).find(Boolean) || '';
+  const warnings = [];
+  for (const g of ordered.slice(1)) warnings.push(`${g.map((i) => i.filename).join(', ')}: cita outra criança (${g[0].local.childName}). Confira esse(s) documento(s).`);
+  const birthsInMain = [...new Set(main.map((i) => i.local.birthDate?.iso).filter(Boolean))];
+  if (birthsInMain.length > 1) warnings.push(`Os documentos trazem datas de nascimento diferentes (${birthsInMain.map(fmt).join(', ')}); foi usada ${fmt(birthDate)}. Confira o cadastro.`);
+
+  const patients = (await q('SELECT * FROM patients WHERE owner_id=$1', [userId])).rows.map((r) => ({ id: r.id, status: r.status, ...open(r.data) }));
+  const matches = matchPatients(patients, main.map((i) => i.text).join('\n'), { childName: name, birthDate: birthDate ? { iso: birthDate } : null });
+  const top = matches[0];
+  const clear = top && (!matches[1] || top.score - matches[1].score >= 25);
+  if (top && clear && (top.confidence === 'alta' || (top.confidence === 'média' && (!birthDate || top.birthDate === birthDate)))) {
+    if (top.confidence === 'média') warnings.unshift(`Criança associada a ${top.name} (${top.reasons.join(', ')}). Confirme que é a mesma criança.`);
+    return { existing: patients.find((p) => p.id === top.id), reasons: top.reasons, warnings };
+  }
+  if (top && !clear) warnings.unshift(`Há mais de uma criança cadastrada parecida com "${name}" (${matches.slice(0, 3).map((m) => m.name).join(', ')}); foi criado um cadastro novo. Se for uma delas, una os documentos pelo prontuário correto.`);
+  else if (top) warnings.unshift(`Existe uma criança cadastrada parecida (${top.name}: ${top.reasons.join(', ')}), mas os dados não bastam para ter certeza; foi criado um cadastro novo. Confira se não é a mesma criança.`);
+  const school = pick('school');
+  const diagnosis = pick('diagnosis');
+  return {
+    create: {
+      name, birthDate: birthDate || '', sex: pick('sex'), guardians: guardians.slice(0, 6), school, diagnosis,
+      diagnosisSource: diagnosis ? 'informado nos documentos importados' : '',
+      notes: `Cadastro criado automaticamente em ${new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })} a partir dos documentos: ${main.map((i) => i.filename).join(', ')}. Confira os dados e complete o que faltar.`,
+    },
+    warnings,
+  };
 }

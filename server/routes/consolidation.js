@@ -10,7 +10,11 @@ import { config } from '../config.js';
 import { getPatient, getReport, getTemplate, saveFile, isUuid, mapReport } from '../services/repo.js';
 import { getSettings } from '../services/settings.js';
 import { detectImportType, mimeFor } from '../services/importExtract.js';
-import { loadSources, enqueueSource, sourceSummary, runConsolidation, sourcesHash, decodeForDisplay } from '../services/consolidation.js';
+import { loadSources, enqueueSource, sourceSummary, runConsolidation, sourcesHash, decodeForDisplay, resolvePatientFromDocs } from '../services/consolidation.js';
+import { extractWithVision } from '../services/importer.js';
+import { identifyLocally } from '../services/importIdentify.js';
+import { patientSchema } from './patients.js';
+import { aiInfo } from '../ai/provider.js';
 import { REPORT_KINDS, kindLabel } from '../../shared/schema.js';
 import { domainLabel } from '../ai/tasks.js';
 
@@ -27,18 +31,84 @@ async function consolidatedReport(userId, id) {
 }
 const assertOpen = (r) => { if (r.status === 'aprovado') throw conflict('O relatório está aprovado. Reabra para edição antes de alterar os documentos.'); };
 
+async function createConsolidated(req, patient, b) {
+  let templateId = b.template_id || null;
+  if (templateId) await getTemplate(req.user.id, templateId);
+  else templateId = (await one(`SELECT id FROM templates WHERE owner_id=$1 AND status='pronto' ORDER BY (kind=$2) DESC, is_default DESC, created_at DESC LIMIT 1`, [req.user.id, b.kind]))?.id || null;
+  const data = { title: b.title || `Relatório consolidado — ${patient.name || patient.identifier}`, steps: ['complemento'], values: {}, analysis: null, review: null, consolidation: { result: null, at: null }, ...(b.extra || {}) };
+  const row = await one(`INSERT INTO reports(owner_id, patient_id, template_id, kind, assessment_date, data) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+    [req.user.id, patient.id, templateId, b.kind, b.assessment_date || today(), seal(data)]);
+  await audit(req, 'report.create', 'report', row.id, { kind: b.kind, consolidated: true });
+  return row;
+}
+
+// Guarda o arquivo no prontuário (sem duplicar) e o registra como documento-fonte do relatório.
+async function addFileSource(req, report, { filename, mimetype, buffer, type, hash, allowVision, pre }) {
+  const attached = await one(`SELECT pf.id pfid, f.id fid FROM patient_files pf JOIN files f ON f.id=pf.file_id WHERE pf.owner_id=$1 AND pf.patient_id=$2 AND f.sha256=$3 LIMIT 1`, [req.user.id, report.patient_id, hash]);
+  let fileId, pfId;
+  if (attached) { fileId = attached.fid; pfId = attached.pfid; }
+  else {
+    const saved = await saveFile(req.user.id, { filename, mime: mimetype && mimetype !== 'application/octet-stream' ? mimetype : mimeFor(type), buffer });
+    fileId = saved.id;
+    pfId = (await one('INSERT INTO patient_files(owner_id, patient_id, file_id, doc_date, data) VALUES ($1,$2,$3,NULL,$4) RETURNING id',
+      [req.user.id, report.patient_id, fileId, seal({ filename, title: filename.replace(/\.[^.]+$/, ''), description: 'Documento original usado no relatório consolidado.', report_id: report.id })])).id;
+  }
+  const row = await one(`INSERT INTO report_sources(owner_id, report_id, kind, status, file_id, file_sha256, data) VALUES ($1,$2,'arquivo','processando',$3,$4,$5) RETURNING *`,
+    [req.user.id, report.id, fileId, hash, seal({ filename, title: filename, allowVision, patient_file_id: pfId, ...(pre ? { pre } : {}) })]);
+  enqueueSource(req.user.id, row.id);
+  return row;
+}
+
 // Criação do relatório consolidado (um por criança, quantos documentos forem necessários).
 consolidationRouter.post('/consolidated', ah(async (req, res) => {
   const b = parse(z.object({ patient_id: z.string(), kind: z.enum(KINDS).default('avaliacao_inicial'), template_id: z.string().nullable().optional(), title: z.string().max(200).optional(), assessment_date: dateStr.optional() }), req.body);
   const patient = await getPatient(req.user.id, b.patient_id);
-  let templateId = b.template_id || null;
-  if (templateId) await getTemplate(req.user.id, templateId);
-  else templateId = (await one(`SELECT id FROM templates WHERE owner_id=$1 AND status='pronto' ORDER BY (kind=$2) DESC, is_default DESC, created_at DESC LIMIT 1`, [req.user.id, b.kind]))?.id || null;
-  const data = { title: b.title || `Relatório consolidado — ${patient.name || patient.identifier}`, steps: ['complemento'], values: {}, analysis: null, review: null, consolidation: { result: null, at: null } };
-  const row = await one(`INSERT INTO reports(owner_id, patient_id, template_id, kind, assessment_date, data) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
-    [req.user.id, patient.id, templateId, b.kind, b.assessment_date || today(), seal(data)]);
-  await audit(req, 'report.create', 'report', row.id, { kind: b.kind, consolidated: true });
+  const row = await createConsolidated(req, patient, b);
   res.status(201).json(mapReport(row));
+}));
+
+// Envio dos documentos SEM escolher a criança: identifica pelos documentos; se não estiver cadastrada, cadastra.
+consolidationRouter.post('/consolidated/from-files', upload.array('files', 30), ah(async (req, res) => {
+  const files = req.files || [];
+  if (!files.length) throw badRequest('Selecione os documentos da criança.');
+  const kind = KINDS.includes(req.body.kind) ? req.body.kind : 'avaliacao_inicial';
+  const templateId = req.body.template_id && isUuid(req.body.template_id) ? req.body.template_id : null;
+  const allowVision = req.body.allowVision === 'true';
+  const settings = await getSettings(req.user.id);
+  const aiReady = settings.ai.enabled && aiInfo().configured;
+  const prepared = [];
+  const rejected = [];
+  for (const f of files) {
+    const filename = Buffer.from(f.originalname, 'latin1').toString('utf8');
+    let type;
+    try { type = detectImportType(filename, f.mimetype); } catch (e) { rejected.push({ filename, error: e.message }); continue; }
+    const hash = sha256(f.buffer);
+    if (prepared.some((p) => p.hash === hash)) { rejected.push({ filename, skipped: true, error: 'Arquivo repetido no envio.' }); continue; }
+    let pre = null; let local = null; let text = '';
+    try {
+      const { ex, warnings } = await extractWithVision(req.user.id, { buffer: f.buffer, filename, mime: f.mimetype }, { allowVision, aiReady });
+      pre = { lines: ex.lines, method: ex.method, ocrConfidence: ex.ocrConfidence, warnings };
+      local = identifyLocally(ex.lines); text = ex.text;
+    } catch { /* a leitura será tentada de novo e o erro aparecerá no documento */ }
+    prepared.push({ filename, mimetype: f.mimetype, buffer: f.buffer, type, hash, pre, local, text });
+  }
+  if (!prepared.length) throw badRequest(rejected[0]?.error || 'Nenhum arquivo válido.');
+  const decision = await resolvePatientFromDocs(req.user.id, prepared);
+  if (decision.error) throw badRequest(decision.error, { rejected });
+  let patient = decision.existing;
+  let created = false;
+  if (!patient) {
+    const data = parse(patientSchema, decision.create);
+    const row = await one('INSERT INTO patients(owner_id, data, next_reassessment) VALUES ($1,$2,NULL) RETURNING *', [req.user.id, seal(data)]);
+    patient = { id: row.id, ...data };
+    created = true;
+    await audit(req, 'patient.create', 'patient', row.id, { via: 'documentos' });
+  }
+  const report = await createConsolidated(req, patient, { kind, template_id: templateId, extra: { auto_patient: { created, reasons: decision.reasons || [], warnings: decision.warnings, at: new Date().toISOString() } } });
+  for (const p of prepared) await addFileSource(req, report, { ...p, allowVision });
+  if (created && settings.ai.requireConsent) decision.warnings.push('Como a exigência de consentimento para IA está ativa, registre o consentimento no cadastro da criança para a leitura dos documentos.');
+  await audit(req, 'report.sources_upload', 'report', report.id, { files: prepared.length, patient_created: created });
+  res.status(201).json({ report_id: report.id, patient_id: patient.id, patient_name: patient.name, patient_created: created, reasons: decision.reasons || [], warnings: decision.warnings, rejected });
 }));
 
 consolidationRouter.get('/:id/sources', ah(async (req, res) => {
@@ -75,19 +145,7 @@ consolidationRouter.post('/:id/sources', upload.array('files', 30), ah(async (re
     try { t = detectImportType(filename, f.mimetype); } catch (e) { out.push({ filename, error: e.message }); continue; }
     const hash = sha256(f.buffer);
     if (existing.some((s) => s.file_sha256 === hash) || out.some((o) => o.sha === hash)) { out.push({ filename, skipped: true, reason: 'Este arquivo já está entre os documentos deste relatório.' }); continue; }
-    // Arquivo já anexado ao prontuário desta criança: reaproveita o anexo em vez de duplicar.
-    const attached = await one(`SELECT pf.id pfid, f.id fid FROM patient_files pf JOIN files f ON f.id=pf.file_id WHERE pf.owner_id=$1 AND pf.patient_id=$2 AND f.sha256=$3 LIMIT 1`, [req.user.id, r.patient_id, hash]);
-    let fileId, pfId;
-    if (attached) { fileId = attached.fid; pfId = attached.pfid; }
-    else {
-      const saved = await saveFile(req.user.id, { filename, mime: f.mimetype && f.mimetype !== 'application/octet-stream' ? f.mimetype : mimeFor(t), buffer: f.buffer });
-      fileId = saved.id;
-      pfId = (await one('INSERT INTO patient_files(owner_id, patient_id, file_id, doc_date, data) VALUES ($1,$2,$3,NULL,$4) RETURNING id',
-        [req.user.id, r.patient_id, fileId, seal({ filename, title: filename.replace(/\.[^.]+$/, ''), description: 'Documento original usado no relatório consolidado.', report_id: r.id })])).id;
-    }
-    const row = await one(`INSERT INTO report_sources(owner_id, report_id, kind, status, file_id, file_sha256, data) VALUES ($1,$2,'arquivo','processando',$3,$4,$5) RETURNING *`,
-      [req.user.id, r.id, fileId, hash, seal({ filename, title: filename, allowVision, patient_file_id: pfId })]);
-    enqueueSource(req.user.id, row.id);
+    const row = await addFileSource(req, r, { filename, mimetype: f.mimetype, buffer: f.buffer, type: t, hash, allowVision });
     out.push({ id: row.id, filename, sha: hash });
   }
   await audit(req, 'report.sources_upload', 'report', r.id, { files: out.filter((o) => o.id).length });

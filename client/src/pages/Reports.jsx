@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { FilePlus2, FileText, ChevronDown } from 'lucide-react';
+import { FilePlus2, FileText, ChevronDown, Layers } from 'lucide-react';
+import ConsolidatedFromFiles from '../components/ConsolidatedFromFiles.jsx';
 import { get, post, fmtDate, fmtDateTime, todayISO } from '../api.js';
 import { REPORT_KINDS, STATUS_LABELS, kindLabel, DEFAULT_STEPS, STEP_ORDER, STEPS } from '@shared/schema.js';
 import { Modal, Field, Empty, Skeleton, useToast } from '../ui.jsx';
@@ -10,13 +11,14 @@ export default function Reports() {
   const status = params.get('status') || '';
   const [list, setList] = useState(null);
   const [modal, setModal] = useState(false);
+  const [cons, setCons] = useState(false);
   const toast = useToast();
   useEffect(() => { setList(null); get(`/reports${status ? `?status=${status}` : ''}`).then(setList).catch((e) => toast(e, 'err')); }, [status]);
   return (
     <>
       <div className="page-head">
         <div><h1>Relatórios</h1><p>Avaliações, reavaliações e relatórios de evolução de todas as crianças.</p></div>
-        <button className="btn primary" onClick={() => setModal(true)}><FilePlus2 size={18} />Novo relatório</button>
+        <div className="row"><button className="btn" onClick={() => setCons(true)}><Layers size={18} />Relatório consolidado</button><button className="btn primary" onClick={() => setModal(true)}><FilePlus2 size={18} />Novo relatório</button></div>
       </div>
       <div className="card">
         <div className="seg" style={{ marginBottom: 10 }}>
@@ -31,13 +33,14 @@ export default function Reports() {
                 <FileText size={20} className="muted" />
                 <div className="grow"><div className="title">{r.patient_name}</div><small>{kindLabel(r.kind)} · {fmtDate(r.assessment_date)}{r.approved_at ? ` · aprovado em ${fmtDate(r.approved_at)}` : ` · editado ${fmtDateTime(r.updated_at)}`}</small></div>
                 {r.progress != null && r.status === 'rascunho' && <div className="hide-mobile" style={{ width: 90 }}><div className="progress"><i style={{ width: `${r.progress}%` }} /></div></div>}
-                <span className={`badge ${r.status}`}>{STATUS_LABELS[r.status]}</span>
+                {r.consolidated && <span className="badge pri hide-mobile">consolidado</span>}{r.imported && <span className="badge hide-mobile">importado</span>}<span className={`badge ${r.status}`}>{STATUS_LABELS[r.status]}</span>
               </Link>
             ))}
           </div>
         ) : <Empty icon={FileText} title="Nenhum relatório nesta situação" />}
       </div>
       {modal && <NewReport onClose={() => setModal(false)} />}
+      {cons && <ConsolidatedFromFiles onClose={() => setCons(false)} />}
     </>
   );
 }

@@ -267,6 +267,54 @@ await step('Exportação em Word e PDF e retomada depois', async () => {
   assert.ok(list.find((x) => x.id === S.r.id).consolidated);
 });
 
+await step('Documentos de criança sem cadastro: cadastro automático com os dados dos documentos', async () => {
+  const before = (await db("SELECT count(*)::int n FROM patients WHERE owner_id=(SELECT id FROM users WHERE email='consol@clinica.com')"))[0].n;
+  const d1 = 'AVALIAÇÃO DE TERAPIA OCUPACIONAL\nNome: Joana Nogueira | Sexo: feminino\nData de nascimento: 03/04/2020\nMãe: Carla Nogueira\nPai: Bruno Nogueira\nEscola: EMEI Pequeno Príncipe – 2º ano\nDiagnóstico: TEA nível 1 (laudo neuropediátrico)\nData da avaliação: 12/08/2024\n\n1. CONCLUSÃO\nJoana apresentou hiperresponsividade tátil com impacto na alimentação e no vestuário.';
+  const d2 = 'RELATÓRIO ESCOLAR\nAluna: Joana Nogueira\nData de nascimento: 03/04/2020\nData: 10/09/2024\n\n1. PARTICIPAÇÃO\nA professora relata que Joana evita atividades com tinta e cola durante a aula.';
+  const r = ok(await api('POST', '/api/reports/consolidated/from-files', undefined, { form: files([
+    ['joana_avaliacao.txt', Buffer.from(d1), 'text/plain'], ['joana_escola.txt', Buffer.from(d2), 'text/plain'],
+    ['pedro.docx', fs.readFileSync(path.join(FIX, 'modelo_avaliacao.docx')), DOCX],
+  ]) }), 201);
+  assert.equal(r.patient_created, true);
+  assert.equal(r.patient_name, 'Joana Nogueira');
+  assert.ok(r.warnings.some((w) => /pedro\.docx/.test(w) && /outra criança/.test(w)), JSON.stringify(r.warnings));
+  const p = ok(await api('GET', `/api/patients/${r.patient_id}`));
+  assert.equal(p.birthDate, '2020-04-03');
+  assert.equal(p.sex, 'Feminino');
+  assert.equal(p.school, 'EMEI Pequeno Príncipe');
+  assert.equal(p.diagnosis, 'TEA nível 1 (laudo neuropediátrico)');
+  assert.deepEqual(p.guardians.map((g) => [g.name, g.relation]), [['Carla Nogueira', 'mãe'], ['Bruno Nogueira', 'pai']]);
+  assert.ok(/criado automaticamente/.test(p.notes));
+  assert.equal((await db("SELECT count(*)::int n FROM patients WHERE owner_id=(SELECT id FROM users WHERE email='consol@clinica.com')"))[0].n, before + 1);
+  const rs = await waitSources(r.report_id);
+  assert.equal(rs.sources.length, 3);
+  assert.ok(rs.sources.every((s) => s.status === 'lido'), JSON.stringify(rs.sources.map((s) => s.error)));
+  assert.equal(rs.sources.find((s) => s.filename === 'pedro.docx').patient_check.ok, false, 'documento de outra criança sinalizado');
+  const rep = ok(await api('GET', `/api/reports/${r.report_id}`));
+  assert.equal(rep.auto_patient.created, true);
+  const docs = ok(await api('GET', `/api/patients/${r.patient_id}/files`));
+  assert.equal(docs.length, 3, 'originais no prontuário da criança nova');
+  const log = fs.readFileSync(process.env.MOCK_LOG, 'utf8');
+  assert.ok(!/(?<![\p{L}])Joana(?![\p{L}])/u.test(log) && !log.includes('Carla Nogueira') && !log.includes('03/04/2020'), 'dados da criança nova não chegam à IA');
+});
+
+await step('Documentos de criança já cadastrada: usa o cadastro existente', async () => {
+  const before = (await db("SELECT count(*)::int n FROM patients WHERE owner_id=(SELECT id FROM users WHERE email='consol@clinica.com')"))[0].n;
+  const r = ok(await api('POST', '/api/reports/consolidated/from-files', undefined, { form: files([['outra_copia.txt', Buffer.from('REAVALIAÇÃO\nNome: Pedro Exemplo\nData de nascimento: 10/02/2019\nData da reavaliação: 01/12/2024\n\n1. CONCLUSÃO\nPedro manteve boa evolução na modulação tátil durante o semestre.'), 'text/plain']]) }), 201);
+  assert.equal(r.patient_created, false);
+  assert.equal(r.patient_id, S.p.id);
+  assert.equal((await db("SELECT count(*)::int n FROM patients WHERE owner_id=(SELECT id FROM users WHERE email='consol@clinica.com')"))[0].n, before);
+  await waitSources(r.report_id);
+});
+
+await step('Sem nome da criança nos documentos: nada é cadastrado e a terapeuta é orientada', async () => {
+  const before = (await db('SELECT count(*)::int n FROM reports'))[0].n;
+  const r = await api('POST', '/api/reports/consolidated/from-files', undefined, { form: files([['sem_nome.txt', Buffer.from('Observações da sessão: participou bem das atividades de balanço e circuito.'), 'text/plain']]) });
+  assert.equal(r.status, 400);
+  assert.ok(/nome da criança/.test(r.body.error));
+  assert.equal((await db('SELECT count(*)::int n FROM reports'))[0].n, before);
+});
+
 await step('Isolamento: outra conta não vê documentos nem consolida', async () => {
   const mine = cookie;
   await db('INSERT INTO users(email, name, password_hash) VALUES ($1,$2,$3)', ['outra-consol@clinica.com', 'Outra', await bcrypt.hash('Outra-senha-forte-1', 10)]);

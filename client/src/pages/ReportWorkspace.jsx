@@ -132,6 +132,13 @@ export default function ReportWorkspace() {
         {!locked && <button className="icon-btn" onClick={() => setMeta(true)} aria-label="Detalhes do relatório" title="Detalhes do relatório"><Settings2 size={19} /></button>}
       </div>
       {rep.imported && <div className="banner" style={{ marginBottom: 14 }}><FileUp size={18} /><span style={{ flex: 1 }}>Avaliação importada de “{rep.imported.filename}” em {fmtDateTime(rep.imported.imported_at)}. O texto foi copiado do documento original, que está nos documentos do prontuário.</span>{rep.imported.file_id && <button className="btn sm" onClick={() => download(`/files/${rep.imported.file_id}`).catch(() => {})}>Baixar original</button>}</div>}
+      {rep.auto_patient && !locked && (rep.auto_patient.created || rep.auto_patient.warnings?.length > 0) && (
+        <div className={`banner ${rep.auto_patient.warnings?.length ? 'warn' : ''}`} style={{ marginBottom: 14 }}><AlertTriangle size={18} />
+          <span style={{ flex: 1 }}>{rep.auto_patient.created ? <><b>{patientName}</b> foi cadastrada(o) automaticamente com os dados dos documentos (nome, nascimento, responsáveis, escola e diagnóstico, quando escritos). </> : <>Documentos associados a <b>{patientName}</b> ({rep.auto_patient.reasons?.join(', ')}). </>}
+            {rep.auto_patient.warnings?.map((w, i) => <span key={i} style={{ display: 'block' }}>{w}</span>)}</span>
+          <Link className="btn sm" to={`/pacientes/${rep.patient_id}`}>Conferir cadastro</Link>
+        </div>
+      )}
       {locked && <div className="banner ok" style={{ marginBottom: 14 }}><Lock size={18} /><span style={{ flex: 1 }}>Relatório aprovado em {fmtDateTime(rep.approved_at)}. Para alterar, use "Reabrir para edição" na etapa de revisão.</span></div>}
       {rep.template?.formatting?.unmatched?.length > 0 && stage === 'doc' && <div className="banner warn" style={{ marginBottom: 14 }}><AlertTriangle size={18} />Alguns títulos do modelo não foram localizados no arquivo original ({rep.template.formatting.unmatched.join(', ')}); eles usarão a formatação do título mais próximo.</div>}
       {recover && (
