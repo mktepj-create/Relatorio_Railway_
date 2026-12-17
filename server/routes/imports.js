@@ -192,7 +192,7 @@ importsRouter.post('/:id/confirm', ah(async (req, res) => {
 // Descartar: remove o arquivo enviado (ele não foi anexado a nenhum prontuário).
 importsRouter.post('/:id/discard', ah(async (req, res) => {
   const i = await mustLoad(req.user.id, req.params.id);
-  if (i.status === 'concluido') throw conflict('Importação concluída não pode ser descartada; exclua o relatório pelo prontuário, se necessário.');
+  if (i.status === 'concluido' && i.report_id) throw conflict('Importação concluída não pode ser descartada; exclua o relatório pelo prontuário, se necessário.');
   await tx(async (c) => {
     await c.query(`UPDATE imports SET status='descartado', file_id=NULL, data=$3, updated_at=now() WHERE id=$1 AND owner_id=$2`, [i.id, req.user.id, seal({ filename: i.filename, size: i.size })]);
     if (i.file_id) await c.query('DELETE FROM files WHERE id=$1 AND owner_id=$2 AND NOT EXISTS (SELECT 1 FROM patient_files WHERE file_id=$1)', [i.file_id, req.user.id]);

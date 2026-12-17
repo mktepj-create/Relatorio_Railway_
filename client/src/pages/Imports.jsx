@@ -130,7 +130,7 @@ function ImportList() {
                       <button className="btn sm" disabled={!!busy} onClick={() => retry(i, false)}><RefreshCw size={15} />Tentar de novo</button>
                       <button className="btn sm hide-mobile" disabled={!!busy} onClick={() => retry(i, true)} title="Envia a imagem ao serviço de IA para transcrição"><ScanText size={15} />Leitura avançada</button>
                     </>}
-                    {i.status !== 'concluido' && i.status !== 'processando' && <button className="icon-btn sm" onClick={() => discard(i)} aria-label="Descartar"><Trash2 size={16} /></button>}
+                    {(i.status !== 'concluido' || !i.report_id) && i.status !== 'processando' && <button className="icon-btn sm" onClick={() => discard(i)} aria-label="Descartar"><Trash2 size={16} /></button>}
                   </div>
                 ))}
               </div>

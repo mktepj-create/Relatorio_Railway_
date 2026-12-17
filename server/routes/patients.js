@@ -94,6 +94,10 @@ patientsRouter.delete('/:id', ah(async (req, res) => {
   }
   await tx(async (c) => {
     const files = (await c.query('SELECT file_id FROM patient_files WHERE patient_id=$1', [p.id])).rows.map((r) => r.file_id);
+    // Importações da criança guardam o texto lido dos documentos: saem junto (exclusão definitiva, LGPD).
+    const imps = (await c.query('SELECT file_id FROM imports WHERE patient_id=$1 AND owner_id=$2 AND file_id IS NOT NULL', [p.id, req.user.id])).rows.map((r) => r.file_id);
+    await c.query('DELETE FROM imports WHERE patient_id=$1 AND owner_id=$2', [p.id, req.user.id]);
+    files.push(...imps);
     await c.query('DELETE FROM patients WHERE id=$1 AND owner_id=$2', [p.id, req.user.id]);
     if (files.length) await c.query('DELETE FROM files WHERE id = ANY($1) AND owner_id=$2', [files, req.user.id]);
   });

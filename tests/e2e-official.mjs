@@ -318,4 +318,16 @@ await step('Avaliação antiga preenchida no formulário: importação lê as re
   assert.ok(!/Procura balançar o corpo quando está sentada\. →/.test(text), 'item sem resposta não aparece como respondido');
 });
 
+await step('Exclusão definitiva da criança leva junto importações, questionários e relatórios (nada sobra com os dados dela)', async () => {
+  const fd = new FormData();
+  fd.append('patient_id', S.p.id);
+  fd.append('files', new Blob([Buffer.from('Avaliação de Helena Souza Prado. Observações da sessão com a criança.\nBrinca no balanço com prazer.')], { type: 'text/plain' }), 'helena.txt');
+  const up = ok(await api('POST', '/api/imports', undefined, { form: fd }), 201);
+  for (let i = 0; i < 80; i++) { const x = ok(await api('GET', `/api/imports/${up[0].id}`)); if (x.status !== 'processando') break; await wait(250); }
+  ok(await api('DELETE', `/api/patients/${S.p.id}`, { confirm: 'Helena Souza Prado' }));
+  const left = await db('SELECT (SELECT count(*) FROM imports WHERE patient_id=$1)::int imp, (SELECT count(*) FROM form_requests WHERE patient_id=$1)::int req, (SELECT count(*) FROM reports WHERE patient_id=$1)::int rep', [S.p.id]);
+  assert.deepEqual(left[0], { imp: 0, req: 0, rep: 0 });
+  assert.equal((await api('GET', `/api/imports/${up[0].id}`)).status, 404);
+});
+
 console.log(`\n${passed} etapas OK`);
