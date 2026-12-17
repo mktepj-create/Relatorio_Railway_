@@ -85,7 +85,7 @@ export function pdfToPngs(pdfBuffer, { dpi = 90, maxPages = 30 } = {}) {
       await run(config.pdftoppmPath, ['-png', '-r', String(dpi), '-l', String(maxPages), input, path.join(dir, 'pg')], 60000);
       const files = (await fs.readdir(dir)).filter((f) => f.startsWith('pg') && f.endsWith('.png'))
         .sort((a, b) => Number(a.match(/(\d+)\.png$/)[1]) - Number(b.match(/(\d+)\.png$/)[1]));
-      return Promise.all(files.map(async (f) => `data:image/png;base64,${(await fs.readFile(path.join(dir, f))).toString('base64')}`));
+      return await Promise.all(files.map(async (f) => `data:image/png;base64,${(await fs.readFile(path.join(dir, f))).toString('base64')}`));
     } catch (e) {
       if (e.code === 'ENOENT') throw new AppError(503, 'O gerador de prévia (Poppler) não está instalado no servidor.');
       throw new AppError(500, 'Não foi possível gerar a prévia das páginas.');

@@ -45,6 +45,7 @@ export const config = {
   sessionHours: Number(env.SESSION_HOURS || 12),
   idleMinutes: Number(env.SESSION_IDLE_MINUTES || 240),
   trustProxy: env.TRUST_PROXY !== 'false',
+  publicUrl: (env.PUBLIC_URL || (env.RAILWAY_PUBLIC_DOMAIN ? `https://${env.RAILWAY_PUBLIC_DOMAIN}` : '')).replace(/\/$/, ''),  // endereço usado nos links enviados aos responsáveis
   ai: {
     provider: aiProvider,
     apiKey: env.ANTHROPIC_API_KEY || '',

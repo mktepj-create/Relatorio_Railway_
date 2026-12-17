@@ -158,7 +158,9 @@ patientsRouter.delete('/:id/files/:fid', ah(async (req, res) => {
   const p = await getPatient(req.user.id, req.params.id);
   if (!isUuid(req.params.fid)) throw badRequest('Documento inválido.');
   const row = await one('DELETE FROM patient_files WHERE id=$1 AND patient_id=$2 AND owner_id=$3 RETURNING file_id', [req.params.fid, p.id, req.user.id]);
-  if (row) await q('DELETE FROM files WHERE id=$1 AND owner_id=$2', [row.file_id, req.user.id]);
+  // Arquivos ligados a questionários (documentos preenchidos e auditados) continuam guardados no histórico do questionário.
+  const linked = row && await one('SELECT 1 FROM form_outputs WHERE file_id=$1 OR pdf_file_id=$1 UNION SELECT 1 FROM form_versions WHERE original_file_id=$1 OR blank_file_id=$1 LIMIT 1', [row.file_id]);
+  if (row && !linked) await q('DELETE FROM files WHERE id=$1 AND owner_id=$2', [row.file_id, req.user.id]);
   await audit(req, 'patient.file_delete', 'patient', p.id);
   res.json({ ok: true });
 }));

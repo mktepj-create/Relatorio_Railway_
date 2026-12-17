@@ -1,6 +1,6 @@
 import { createContext, lazy, Suspense, useContext, useEffect, useRef, useState } from 'react';
 import { Routes, Route, NavLink, useNavigate, useLocation, Link, Navigate } from 'react-router-dom';
-import { LayoutDashboard, Users, FileText, LayoutTemplate, Settings as Cog, LogOut, Menu, Search, X, Sparkles, FileUp } from 'lucide-react';
+import { LayoutDashboard, Users, FileText, LayoutTemplate, Settings as Cog, LogOut, Menu, Search, X, Sparkles, FileUp, ClipboardList } from 'lucide-react';
 import { get, post, onUnauthorized } from './api.js';
 import { Spinner } from './ui.jsx';
 import Login from './pages/Login.jsx';
@@ -14,6 +14,10 @@ const Templates = lazy(() => import('./pages/Templates.jsx'));
 const Settings = lazy(() => import('./pages/Settings.jsx'));
 const AssistantPage = lazy(() => import('./pages/Assistant.jsx'));
 const Imports = lazy(() => import('./pages/Imports.jsx'));
+const ParentForm = lazy(() => import('./pages/ParentForm.jsx'));
+const Forms = lazy(() => import('./pages/Forms.jsx'));
+const FormVersion = lazy(() => import('./pages/FormVersion.jsx'));
+const FormResponse = lazy(() => import('./pages/FormResponse.jsx'));
 import { AssistantProvider, useAssistant } from './assistant/AssistantContext.jsx';
 import AssistantDrawer, { AssistantButton } from './assistant/AssistantDrawer.jsx';
 import { NotificationBell, BriefingBar } from './assistant/AssistantPanel.jsx';
@@ -22,6 +26,12 @@ const AuthCtx = createContext(null);
 export const useAuth = () => useContext(AuthCtx);
 
 export default function App() {
+  // Área pública dos responsáveis: não usa login nem o menu da plataforma.
+  if (location.pathname.startsWith('/formulario/')) return <Suspense fallback={<div className="content"><Spinner label="Carregando…" /></div>}><ParentForm /></Suspense>;
+  return <ProApp />;
+}
+
+function ProApp() {
   const [state, setState] = useState({ loading: true, user: null, needsSetup: false, setupEnabled: false });
   const refresh = () => get('/auth/status').then((s) => setState({ loading: false, ...s })).catch(() => setState((x) => ({ ...x, loading: false })));
   useEffect(() => { refresh(); window.addEventListener('to:auth-refresh', refresh); const off = onUnauthorized(() => setState((x) => ({ ...x, user: null }))); return () => { off(); window.removeEventListener('to:auth-refresh', refresh); }; }, []); // eslint-disable-line
@@ -39,10 +49,10 @@ function Shell() {
   const { user, logout } = useAuth();
   const loc = useLocation();
   useEffect(() => setOpen(false), [loc.pathname]);
-  const wide = loc.pathname.startsWith('/relatorios/') || loc.pathname === '/assistente' || loc.pathname.startsWith('/importar/');
+  const wide = loc.pathname.startsWith('/relatorios/') || loc.pathname === '/assistente' || loc.pathname.startsWith('/importar/') || loc.pathname.startsWith('/questionarios/');
   const as = useAssistant();
   const nav = [
-    ['/', 'Painel', LayoutDashboard], ['/assistente', as.name, Sparkles], ['/pacientes', 'Crianças', Users], ['/relatorios', 'Relatórios', FileText], ['/importar', 'Importar avaliações', FileUp],
+    ['/', 'Painel', LayoutDashboard], ['/assistente', as.name, Sparkles], ['/pacientes', 'Crianças', Users], ['/relatorios', 'Relatórios', FileText], ['/importar', 'Importar avaliações', FileUp], ['/questionarios', 'Questionários', ClipboardList],
     ['/modelos', 'Modelos de relatório', LayoutTemplate], ['/configuracoes', 'Configurações', Cog],
   ];
   return (
@@ -81,6 +91,9 @@ function Shell() {
             <Route path="/assistente" element={<AssistantPage />} />
             <Route path="/importar" element={<Imports />} />
             <Route path="/importar/:id" element={<Imports />} />
+            <Route path="/questionarios" element={<Forms />} />
+            <Route path="/questionarios/documentos/:id" element={<FormVersion />} />
+            <Route path="/questionarios/respostas/:id" element={<FormResponse />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
           </Suspense>

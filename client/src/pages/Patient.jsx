@@ -6,9 +6,10 @@ import { kindLabel, STATUS_LABELS, REPORT_KINDS } from '@shared/schema.js';
 import { Modal, Field, Empty, Skeleton, AutoTextarea, Chips, Spinner, useAction, useConfirm, useToast } from '../ui.jsx';
 import { PatientForm } from './Patients.jsx';
 import { NewReport } from './Reports.jsx';
+import PatientForms from '../components/PatientForms.jsx';
 
 const WD = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
-const TABS = [['resumo', 'Resumo'], ['relatorios', 'Relatórios'], ['atendimentos', 'Atendimentos'], ['plano', 'Plano terapêutico'], ['comparacoes', 'Comparações'], ['documentos', 'Documentos'], ['historico', 'Linha do tempo']];
+const TABS = [['resumo', 'Resumo'], ['relatorios', 'Relatórios'], ['atendimentos', 'Atendimentos'], ['plano', 'Plano terapêutico'], ['questionarios', 'Questionários'], ['comparacoes', 'Comparações'], ['documentos', 'Documentos'], ['historico', 'Linha do tempo']];
 
 export default function Patient() {
   const { id } = useParams();
@@ -66,6 +67,7 @@ export default function Patient() {
       {tab === 'relatorios' && <ReportsTab reports={reports} onNew={() => setNewRep(true)} onConsolidated={() => setNewCons(true)} patientId={p.id} />}
       {tab === 'atendimentos' && <Attendances key={rev} p={p} />}
       {tab === 'plano' && <Goals key={rev} p={p} reports={reports} />}
+      {tab === 'questionarios' && <PatientForms p={p} />}
       {tab === 'comparacoes' && <Comparisons p={p} reports={reports} />}
       {tab === 'documentos' && <Documents p={p} />}
       {tab === 'historico' && <Timeline key={rev} p={p} />}

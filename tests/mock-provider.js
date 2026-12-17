@@ -155,6 +155,13 @@ export const mockProvider = {
     if (task === 'import.transcribe') {
       return { lines: ['RELATÓRIO DE AVALIAÇÃO', 'Nome: Teste Transcrito', 'Data da avaliação: 01/02/2024', '1. CONCLUSÃO', 'Texto transcrito da imagem.'], illegible: [], notes: '' };
     }
+
+    if (task === 'forms.structure') return mockStructure(messages);
+    if (task === 'forms.validate') {
+      const issues = [];
+      for (const m of text.matchAll(/\[(b\d+)\][^\n]*\n(?:Resposta[^:]*): ([^\n]*)/g)) if (/CONTRADIZ/.test(m[2])) issues.push({ question_id: m[1], category: 'divergencia', severity: 'média', problem: 'Resposta contradiz outra informação do questionário.', suggestion_for_therapist: 'Confirmar com a família.', question_for_family: 'Pode explicar melhor esta resposta?' });
+      return { issues, summary: issues.length ? 'Há pontos para confirmar com a família.' : 'Sem inconsistências relevantes.' };
+    }
     throw new Error(`mock: tarefa desconhecida ${task}`);
   },
   async stream({ task, messages, onText }) {
@@ -201,3 +208,66 @@ export const mockProvider = {
   },
   async ping() { return { ok: true, model: 'mock', ms: 1, reply: 'ok' }; },
 };
+
+
+// Estruturação determinística de formulários (somente testes): liga cada campo à linha de texto mais próxima à esquerda.
+function mockStructure(messages) {
+  const m = [...messages].reverse().find((x) => x.role === 'user');
+  const prompt = typeof m.content === 'string' ? m.content : m.content.filter((c) => c.type === 'text').map((c) => c.text).join('\n');
+  const docx = /Controles do Word/.test(prompt);
+  const textPart = prompt.split(/\n# Texto[^\n]*\n/)[1].split(/\n# (Campos|Controles)[^\n]*\n/)[0];
+  const widPart = prompt.split(/\n# (?:Campos preenchíveis|Controles do Word)[^\n]*\n/)[1] || '';
+  const widgets = widPart.split('\n').filter((l) => l.includes(' | ') && l.trim() !== '(nenhum)').map((l) => {
+    const parts = l.split(' | ');
+    const opts = (parts.find((x) => x.startsWith('opções: ')) || '').replace('opções: ', '');
+    const pos = (parts[parts.length - 1].match(/(\d+),(\d+)/) || []);
+    return { name: parts[0], kind: parts[1], options: opts ? opts.split(' / ') : [], label: parts[2] || '', x: Number(pos[1] || 0), y: Number(pos[2] || 0) };
+  });
+  const used = new Set();
+  const blocks = [];
+  const numSplit = (t) => { const mm = t.match(/^(\d+)[.)]\s+(.*)$/); return mm ? { number: mm[1], text: mm[2] } : { number: '', text: t }; };
+  const q = (text, w, extra = {}) => {
+    const { number, text: tx } = numSplit(text.trim());
+    if (w.kind === 'radio') return { type: 'pergunta', text: tx, number, answer_type: 'escolha_unica', audience: 'responsavel', binding: { kind: 'radio', field: w.name, fields: [] }, options: w.options.map((o) => ({ value: o, label: o })), prefill: '', ...extra };
+    if (w.kind === 'checkbox') return { type: 'pergunta', text: tx, number, answer_type: 'sim_nao', audience: 'responsavel', binding: { kind: 'checkbox', field: w.name, fields: [] }, options: [], prefill: '', ...extra };
+    const isDate = /data/i.test(tx + w.label) || w.kind === 'date';
+    const pre = /nome/i.test(tx) && /crian|nome:/i.test(tx) ? 'nome_crianca' : /nascimento/i.test(tx) ? 'data_nascimento' : '';
+    return { type: 'pergunta', text: tx, number, answer_type: isDate ? 'data' : /observa/i.test(tx) ? 'texto_longo' : 'texto_curto', audience: pre ? 'identificacao' : 'responsavel', binding: { kind: 'text', field: w.name, fields: [] }, options: [], prefill: pre, ...extra };
+  };
+  if (!docx) {
+    const lines = textPart.split('\n').filter(Boolean).map((l) => { const [id, pos, ...rest] = l.split(' | '); const [x, y] = pos.split(',').map(Number); return { id, x, y, text: rest.join(' | ') }; });
+    for (const l of lines) {
+      const ws = widgets.filter((w) => !used.has(w.name) && Math.abs(w.y - l.y) <= 14 && w.x >= l.x);
+      if (!ws.length) { blocks.push({ type: /^[A-ZÀ-Ú\s]{4,}$/.test(l.text) ? 'secao' : 'instrucao', text: l.text, number: '', answer_type: 'nenhum', audience: 'responsavel', binding: { kind: 'none', field: '', fields: [] }, options: [], prefill: '' }); continue; }
+      const w = ws[0];
+      used.add(w.name);
+      const therapist = /pontua|escore|total/i.test(l.text);
+      blocks.push(q(l.text, w, therapist ? { type: 'texto_terapeuta', audience: 'terapeuta' } : {}));
+    }
+  } else {
+    const byName = new Map(widgets.map((w) => [w.name, w]));
+    for (const line of textPart.split('\n').filter(Boolean)) {
+      const keys = [...line.matchAll(/⟦c:([^⟧]+)⟧/g)].map((x) => x[1]);
+      const cells = line.split(' | ');
+      if (!keys.length) { blocks.push({ type: /^[A-ZÀ-Ú’”'\s–-]{6,}$/.test(line.replace(/\|/g, '').trim()) ? 'secao' : 'instrucao', text: line.replace(/\s*\|\s*/g, ' ').trim(), number: '', answer_type: 'nenhum', audience: 'responsavel', binding: { kind: 'none', field: '', fields: [] }, options: [], prefill: '' }); continue; }
+      const cbs = keys.filter((k) => byName.get(k)?.kind === 'checkbox');
+      if (cbs.length >= 2) {
+        const label = cells.filter((c) => !/⟦c:/.test(c) && c.trim()).map((c) => c.trim()).slice(-1)[0] || '';
+        blocks.push({ type: 'pergunta', text: label, number: '', answer_type: 'escolha_unica', audience: 'responsavel', binding: { kind: 'checkboxes', field: '', fields: [] }, options: cbs.map((k) => ({ value: k, label: (byName.get(k).label.split(' - ').pop() || k) })), prefill: '' });
+        for (const k of cbs) used.add(k);
+      }
+      for (const cell of cells) {
+        for (const mm of cell.matchAll(/([^⟦]*)⟦c:([^⟧]+)⟧/g)) {
+          const k = mm[2];
+          if (used.has(k)) continue;
+          const w = byName.get(k);
+          const lbl = mm[1].trim() || w.label || 'Observações';
+          used.add(k);
+          blocks.push(q(lbl, w));
+        }
+      }
+    }
+  }
+  for (const w of widgets) if (!used.has(w.name)) blocks.push({ type: 'texto_terapeuta', text: '', number: '', answer_type: 'texto_curto', audience: 'terapeuta', binding: { kind: w.kind === 'radio' ? 'radio' : w.kind === 'checkbox' ? 'checkbox' : 'text', field: w.name, fields: [] }, options: w.kind === 'radio' ? w.options.map((o) => ({ value: o, label: o })) : [], prefill: '' });
+  return { blocks, unreadable: [], notes: '' };
+}

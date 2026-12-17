@@ -15,3 +15,4 @@ BASE="http://localhost:$PORT" FIXTURES="${FIXTURES:-tests/fixtures}" node tests/
 BASE="http://localhost:$PORT" node tests/e2e-assistant.mjs
 BASE="http://localhost:$PORT" FIXTURES="${FIXTURES:-tests/fixtures}" node tests/e2e-imports.mjs
 BASE="http://localhost:$PORT" FIXTURES="${FIXTURES:-tests/fixtures}" node tests/e2e-consolidation.mjs
+BASE="http://localhost:$PORT" node tests/e2e-forms.mjs

@@ -19,6 +19,9 @@ import { assistantRouter } from './routes/assistant.js';
 import { importsRouter } from './routes/imports.js';
 import { consolidationRouter } from './routes/consolidation.js';
 import { fontsRouter } from './routes/fonts.js';
+import { formsRouter } from './routes/forms.js';
+import { publicFormsRouter } from './routes/publicForms.js';
+import { recoverStaleVersions } from './services/forms/library.js';
 import { recoverStaleSources } from './services/consolidation.js';
 import { recoverStaleImports } from './services/importer.js';
 import { ocrAvailable } from './services/ocr.js';
@@ -73,6 +76,8 @@ app.use('/api/reports', requireAuth, reportsRouter);
 app.use('/api/assistant', requireAuth, assistantRouter);
 app.use('/api/imports', requireAuth, importsRouter);
 app.use('/api/fonts', requireAuth, fontsRouter);
+app.use('/api/forms', requireAuth, formsRouter);
+app.use('/api/public/f', publicFormsRouter);
 app.use('/api', requireAuth, clinicalRouter);
 app.use('/api/system', (req, res, next) => (req.path === '/client-errors' ? next() : requireAuth(req, res, next)), systemRouter);
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Rota não encontrada.' }));
@@ -91,6 +96,7 @@ async function start() {
   await recoverStaleTemplates();
   await recoverStaleImports();
   await recoverStaleSources();
+  await recoverStaleVersions();
   // Limpeza periódica de sessões expiradas.
   setInterval(() => pool.query('DELETE FROM auth_sessions WHERE expires_at < now()').catch(() => {}), 3600000).unref();
   const server = app.listen(config.port, () => log('info', 'server started', { port: config.port, ai: aiInfo() }));

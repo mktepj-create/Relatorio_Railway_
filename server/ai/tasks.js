@@ -599,3 +599,78 @@ ${docsText}`;
   return ai.json({ task: 'consolidate', userId, tier: 'writer', system: CORE_SYSTEM, schema: CONSOLIDATE_SCHEMA, maxTokens: 64000, effort: 'high',
     messages: [{ role: 'user', content: prompt }] });
 }
+
+// ======================================================================
+// 12. Questionários para os responsáveis — estrutura do documento (gestão documental)
+// ======================================================================
+const BLOCK_TYPES = ['secao', 'subtitulo', 'instrucao', 'pergunta', 'observacao', 'texto_terapeuta'];
+export const ANSWER_TYPES = ['texto_curto', 'texto_longo', 'data', 'numero', 'sim_nao', 'escolha_unica', 'multipla_escolha', 'escala', 'nenhum'];
+export const PREFILL = ['', 'nome_crianca', 'data_nascimento', 'idade', 'sexo', 'escola', 'nome_responsavel', 'parentesco', 'data_preenchimento'];
+const FORM_SCHEMA = S.obj({
+  blocks: S.arr(S.obj({
+    type: S.en(BLOCK_TYPES),
+    text: S.str,
+    number: S.str,
+    answer_type: S.en(ANSWER_TYPES),
+    audience: S.en(['responsavel', 'terapeuta', 'identificacao']),
+    binding: S.obj({ kind: S.en(['radio', 'checkboxes', 'checkbox', 'text', 'date_parts', 'none']), field: S.str, fields: S.arr(S.obj({ name: S.str, role: S.str })) }),
+    options: S.arr(S.obj({ value: S.str, label: S.str })),
+    prefill: S.en(PREFILL),
+  })),
+  unreadable: S.arr(S.str),
+  notes: S.str,
+});
+
+export async function structureFormPage({ userId, docName, pageNo, pageCount, image, linesText, widgetsText, learned, docx = false }) {
+  const ai = await getProvider();
+  const prompt = `Você é especialista em gestão documental e em Terapia Ocupacional infantil. Estamos digitalizando um questionário que a terapeuta envia aos pais/responsáveis ("${docName}"). ${docx ? 'Trecho do documento Word' : `Página ${pageNo} de ${pageCount}`}.
+
+REGRA INEGOCIÁVEL: transcreva TODO texto exatamente como está no documento — mesmas palavras, acentos, maiúsculas, pontuação, numeração e ordem (inclusive erros de digitação do original). Não resuma, não corrija, não complete, não reescreva. Se algo estiver ilegível, escreva [ilegível] e liste em "unreadable".
+
+Devolva "blocks" na ordem de leitura do documento, cobrindo TODO o conteúdo:
+- "secao" (título de seção/bloco) e "subtitulo"; "instrucao" (orientações, legendas de escala, explicações aos pais); "observacao" (notas, rodapés relevantes); "pergunta" (todo item que exige resposta ou preenchimento); "texto_terapeuta" (conteúdo exclusivo da profissional: pontuações, somatórios, quadros de resultado, campos do examinador).
+- Para cada pergunta: "text" (texto literal do item, sem o número), "number" (numeração impressa, ex.: "12", ou ""), "answer_type" (texto_curto, texto_longo, data, numero, sim_nao, escolha_unica, multipla_escolha, escala, nenhum), "audience": responsavel (os pais respondem), identificacao (dados de identificação), terapeuta (só a profissional preenche — nunca mostrar aos pais).
+- "binding": como a resposta entra no documento. Use SOMENTE nomes de campos/controles da lista abaixo, exatamente como escritos. radio = grupo de opções ("field" = nome do grupo; "options[].value" = valor de exportação existente); checkboxes = várias caixas formando uma pergunta ("options[].value" = nome de cada caixa); checkbox = caixa única; text = campo de texto ("field"); date_parts = data em campos separados ("fields" com role dia/mes/ano); none = sem campo (só para textos). Cada campo da lista deve aparecer em exatamente um bloco (campos de resultado/pontuação: bloco "texto_terapeuta" com binding correspondente).
+- "options[].label": rótulo literal da alternativa como aparece no documento (ex.: cabeçalho da coluna ou legenda). Não invente alternativas: se a alternativa só existe como número, use o número.
+- "prefill": quando o campo é de identificação que o cadastro já tem (nome_crianca, data_nascimento, idade, sexo, escola, nome_responsavel, parentesco, data_preenchimento); senão "".
+Não transforme perguntas abertas em fechadas. Não deixe nenhuma pergunta, instrução, alternativa ou campo de fora.
+${learned ? `\n# Correções já aprovadas pela terapeuta em documentos anteriores (aplique o mesmo critério)\n${learned}\n` : ''}
+# Texto ${docx ? 'do trecho (⟦c:chave⟧ marca a posição de cada controle)' : 'detectado na página (id, posição x/y em 0–1000 a partir do topo, texto)'}
+${linesText}
+
+# ${docx ? 'Controles do Word (chave | tipo | rótulo interno)' : 'Campos preenchíveis da página (nome | tipo | opções | posição x/y em 0–1000)'}
+${widgetsText || '(nenhum)'}`;
+  const content = image ? [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: image.toString('base64') } }, { type: 'text', text: prompt }] : prompt;
+  return ai.json({ task: 'forms.structure', userId, tier: 'writer', system: 'Você transcreve e estrutura documentos com fidelidade absoluta. Nunca altera texto original.', schema: FORM_SCHEMA, maxTokens: 48000,
+    messages: [{ role: 'user', content }] });
+}
+
+// Validação das respostas dos responsáveis (sem alterar nada: só sinaliza).
+const VALIDATE_SCHEMA = S.obj({
+  issues: S.arr(S.obj({
+    question_id: S.str,
+    category: S.en(['erro_preenchimento', 'incompleta', 'divergencia', 'interpretacao_clinica', 'esclarecimento']),
+    severity: S.en(['alta', 'média', 'baixa']),
+    problem: S.str,
+    suggestion_for_therapist: S.str,
+    question_for_family: S.str,
+  })),
+  summary: S.str,
+});
+
+export async function validateFormAnswers({ userId, formsText }) {
+  const ai = await getProvider();
+  const prompt = `Abaixo estão as respostas que os pais/responsáveis deram a questionários enviados pela terapeuta ocupacional (Integração Sensorial). Analise com olhar de terapeuta ocupacional infantil e de revisor de documentos.
+
+Aponte apenas o que merece atenção:
+- erro_preenchimento: formato incompatível (data impossível, número onde se esperava texto, opção marcada que não combina com o comentário), possível erro de digitação que prejudica a leitura;
+- incompleta: resposta parcial, item importante sem resposta;
+- divergencia: respostas que se contradizem dentro do mesmo questionário ou entre questionários (ex.: diz que a criança nunca se incomoda com barulho e em outro item que sempre tapa os ouvidos);
+- interpretacao_clinica: respostas que pedem análise da terapeuta (não interprete clinicamente você mesmo; apenas indique o ponto);
+- esclarecimento: resposta ambígua que vale perguntar à família.
+Use "question_id" exatamente como indicado. Em "question_for_family", escreva uma pergunta simples e acolhedora para os pais, quando fizer sentido; senão "".
+Nunca altere, complete ou "corrija" respostas. Não faça diagnósticos, não atribua comportamentos não informados e não apresente hipóteses como fatos.
+
+${formsText}`;
+  return ai.json({ task: 'forms.validate', userId, tier: 'fast', system: CORE_SYSTEM, schema: VALIDATE_SCHEMA, maxTokens: 12000, messages: [{ role: 'user', content: prompt }] });
+}

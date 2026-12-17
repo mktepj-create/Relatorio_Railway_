@@ -138,6 +138,12 @@ const TABLES = [
   { name: 'goals', enc: ['data'] },
   { name: 'comparisons', enc: ['data'] },
   { name: 'imports', enc: ['data'] },
+  { name: 'form_templates', enc: ['data'] },
+  { name: 'form_versions', enc: ['data'] },
+  { name: 'form_requests', enc: ['data'] },
+  { name: 'form_responses', enc: ['answers', 'data'] },
+  { name: 'form_outputs', enc: ['data'] },
+  { name: 'form_learning', enc: ['data'] },
 ];
 
 const backupLimiter = rateLimit({ windowMs: 60 * 60000, limit: 10, message: { error: 'Muitas operações de backup. Aguarde um pouco.' } });
