@@ -17,7 +17,8 @@ export const mockProvider = {
     logCall({ task, text: JSON.stringify(messages) });
     if (task === 'template.analyze') {
       const lines = text.split('\n').filter((l) => /^\[P\d+[^\]]*\]/.test(l) || /^\[tam=/.test(l));
-      const heads = lines.filter((l) => /negrito/.test(l) && l.replace(/^\[[^\]]+\]\s*/, '').length < 70);
+      const cut = lines.findIndex((l) => /_{6,}/.test(l));
+      const heads = (cut >= 0 ? lines.slice(0, cut) : lines).filter((l) => /negrito/.test(l) && l.replace(/^\[[^\]]+\]\s*/, '').length < 70);
       const titleLine = heads[0] ? heads[0].replace(/^\[[^\]]+\]\s*/, '') : 'RELATÓRIO';
       const sections = heads.slice(1).map((l, i) => {
         const title = l.replace(/^\[[^\]]+\]\s*/, '');

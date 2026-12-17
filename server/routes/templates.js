@@ -11,6 +11,7 @@ import { detectType, parseDocx, parsePdf, captureDocxFormatting } from '../servi
 import { analyzeTemplate } from '../ai/tasks.js';
 import { REPORT_KINDS } from '../../shared/schema.js';
 import { officeConvert } from '../services/pdf.js';
+import { templateFonts, fontStatus, ensureUserFonts } from '../services/fonts.js';
 import { pdfPagesAsPng, ocrImages } from '../services/ocr.js';
 
 export const templatesRouter = express.Router();
@@ -158,4 +159,13 @@ templatesRouter.get('/:id/original', ah(async (req, res) => {
   res.setHeader('Content-Type', f.mime);
   res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(f.filename)}`);
   res.send(f.buffer);
+}));
+
+// Fontes usadas no modelo e se o servidor as tem (o PDF é gerado no servidor; o Word usa as fontes do computador).
+templatesRouter.get('/:id/fonts', ah(async (req, res) => {
+  const t = await getTemplate(req.user.id, req.params.id);
+  if (t.source_type !== 'docx' || !t.file_id) return res.json({ source_type: t.source_type, fonts: [] });
+  await ensureUserFonts(req.user.id);
+  const f = await getFile(req.user.id, t.file_id);
+  res.json({ source_type: 'docx', fonts: await fontStatus(await templateFonts(f.buffer)) });
 }));

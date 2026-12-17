@@ -123,6 +123,9 @@ await step('Confirmação exige data e cria relatório aprovado com o original a
   assert.ok(docs.some((d) => d.file_id === rep.imported.file_id), 'original nos documentos do prontuário');
   const tl = ok(await api('GET', `/api/patients/${S.pedro.id}/timeline`));
   assert.ok(tl.some((i) => i.type === 'report' && i.id === r.report_id));
+  assert.ok(r.final_report_id, 'avaliação importada vai para o relatório final da criança');
+  const srcs = ok(await api('GET', `/api/reports/${r.final_report_id}/sources`));
+  assert.ok(srcs.sources.some((x) => x.origin_report_id === r.report_id));
   const again = await api('POST', `/api/imports/${S.imp1.id}/confirm`, { ...body, assessment_date: p.assessment_date });
   assert.equal(again.status, 409, 'não confirma duas vezes');
 });

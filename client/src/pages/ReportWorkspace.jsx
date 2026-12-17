@@ -125,7 +125,7 @@ export default function ReportWorkspace() {
         <Link to={`/pacientes/${rep.patient_id}`} className="icon-btn" aria-label="Voltar ao prontuário"><ArrowLeft size={20} /></Link>
         <div style={{ flex: 1, minWidth: 200 }}>
           <h1>{patientName}</h1>
-          <small>{rep.consolidated ? `Relatório consolidado (${kindLabel(rep.kind)}) · ${rep.sources?.length || 0} documento(s)` : kindLabel(rep.kind)} · {fmtDate(rep.assessment_date)} · {rep.template ? `modelo: ${rep.template.name}` : 'estrutura padrão'}{rep.reference ? ` · referência: ${kindLabel(rep.reference.kind)} de ${fmtDate(rep.reference.assessment_date)}` : ''}</small>
+          <small>{rep.consolidated ? `Relatório final (${kindLabel(rep.kind)}) · ${rep.sources?.length || 0} documento(s)` : kindLabel(rep.kind)} · {fmtDate(rep.assessment_date)} · {rep.template ? `modelo: ${rep.template.name}` : 'estrutura padrão'}{rep.reference ? ` · referência: ${kindLabel(rep.reference.kind)} de ${fmtDate(rep.reference.assessment_date)}` : ''}</small>
         </div>
         <span className={`save-ind ${saveView[0]}`} role="status">{saveView[1]}{saveView[2]}</span>
         <span className={`badge ${rep.status}`}>{STATUS_LABELS[rep.status]}</span>
@@ -139,6 +139,7 @@ export default function ReportWorkspace() {
           <Link className="btn sm" to={`/pacientes/${rep.patient_id}`}>Conferir cadastro</Link>
         </div>
       )}
+      {rep.reopened && rep.status === 'rascunho' && <div className="banner warn" style={{ marginBottom: 14 }}><AlertTriangle size={18} /><span>Este relatório final estava aprovado e foi reaberto em {fmtDateTime(rep.reopened.at)} porque chegaram novos documentos ({rep.reopened.reason}). A versão aprovada está no histórico de versões. Consolide novamente, gere e aprove.</span></div>}
       {locked && <div className="banner ok" style={{ marginBottom: 14 }}><Lock size={18} /><span style={{ flex: 1 }}>Relatório aprovado em {fmtDateTime(rep.approved_at)}. Para alterar, use "Reabrir para edição" na etapa de revisão.</span></div>}
       {rep.template?.formatting?.unmatched?.length > 0 && stage === 'doc' && <div className="banner warn" style={{ marginBottom: 14 }}><AlertTriangle size={18} />Alguns títulos do modelo não foram localizados no arquivo original ({rep.template.formatting.unmatched.join(', ')}); eles usarão a formatação do título mais próximo.</div>}
       {recover && (

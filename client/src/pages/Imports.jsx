@@ -69,8 +69,8 @@ function ImportList() {
         <div><h1>Importar avaliações</h1><p>Traga avaliações que você já realizou (PDF, Word, fotos ou digitalizações). Você revisa tudo antes de salvar.</p></div>
       </div>
       <div className="banner ai" style={{ marginBottom: 16, alignItems: 'center' }}>
-        <span style={{ flex: 1 }}><b>Quer um único relatório com todos os documentos de uma criança?</b> Use o relatório consolidado: a criança é identificada pelos documentos e, se ainda não tiver cadastro, é cadastrada automaticamente.</span>
-        <button className="btn primary sm" onClick={() => setCons(true)}>Relatório consolidado</button>
+        <span style={{ flex: 1 }}><b>Quer um único relatório com todos os documentos de uma criança?</b> Use o relatório final: a criança é identificada pelos documentos e, se ainda não tiver cadastro, é cadastrada automaticamente.</span>
+        <button className="btn primary sm" onClick={() => setCons(true)}>Relatório final da criança</button>
       </div>
       {cons && <ConsolidatedFromFiles onClose={() => setCons(false)} />}
       <div className="grid2 imp-top" style={{ alignItems: 'start' }}>
@@ -232,8 +232,8 @@ function ImportReview({ id }) {
     };
     try {
       const r = await post(`/imports/${id}/confirm`, body);
-      toast(r.new_patient ? 'Cadastro criado e avaliação importada.' : 'Avaliação importada para o prontuário.');
-      nav(`/relatorios/${r.report_id}`);
+      toast(`${r.new_patient ? 'Cadastro criado e avaliação importada.' : 'Avaliação importada.'} Ela foi incluída no relatório final da criança${r.final_reopened ? ' (que foi reaberto; a versão aprovada está no histórico)' : ''}.`);
+      nav(r.final_report_id ? `/relatorios/${r.final_report_id}` : `/relatorios/${r.report_id}`);
     } catch (e) {
       if (e.status === 409 && e.data?.duplicates) { setDupModal(e.data.duplicates); return; }
       throw e;

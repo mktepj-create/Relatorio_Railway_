@@ -4,7 +4,7 @@
 // B) Sem modelo .docx (modelo em PDF ou nenhum): gera um documento limpo com a identidade visual das configurações.
 import JSZip from 'jszip';
 import * as docx from 'docx';
-import { parseXml, serializeXml, bodyOf, kids, kid, desc, W, setParagraphRuns, inlineRuns } from './docxXml.js';
+import { parseXml, serializeXml, bodyOf, kids, kid, desc, W, setParagraphRuns, inlineRuns, paragraphText, normTitle } from './docxXml.js';
 
 // ---------- conteúdo: texto das seções → blocos ----------
 export function contentBlocks(text, labelLines = false) {
@@ -112,6 +112,90 @@ function keepWithNext(doc, p) {
   }
 }
 
+
+// "Rótulo: valor" com a formatação do modelo: o rótulo herda o estilo do rótulo e o valor, o do valor
+// (ex.: rótulo em negrito e valor normal), em vez de tudo copiar a primeira palavra.
+function runStyles(p) {
+  const runs = desc(p, 'w:r').filter((r) => desc(r, 'w:t').some((t) => t.textContent.length));
+  let labelR = null, valueR = null, seenColon = false;
+  for (const r of runs) {
+    const t = desc(r, 'w:t').map((x) => x.textContent).join('');
+    if (!seenColon) { labelR = labelR || r; if (t.includes(':')) { seenColon = true; const after = t.split(':').slice(1).join(':').trim(); if (after) valueR = r; } }
+    else if (t.trim()) { valueR = valueR || r; }
+  }
+  return { label: labelR ? kid(labelR, 'w:rPr') : null, value: valueR ? kid(valueR, 'w:rPr') : null };
+}
+function runWith(doc, rPr, text) {
+  const r = doc.createElementNS(W, 'w:r');
+  if (rPr) r.appendChild(rPr.cloneNode(true));
+  const t = doc.createElementNS(W, 'w:t');
+  t.setAttribute('xml:space', 'preserve');
+  t.appendChild(doc.createTextNode(text));
+  r.appendChild(t);
+  return r;
+}
+function setLabelValue(doc, p, label, value, styles) {
+  const st = styles || runStyles(p);
+  for (const c of kids(p)) if (c.nodeName !== 'w:pPr') p.removeChild(c);
+  if (label != null) p.appendChild(runWith(doc, st.label || st.value, `${label}: `));
+  p.appendChild(runWith(doc, st.value || st.label, value));
+  return p;
+}
+function labelValuePara(doc, tpl, text) {
+  const m = String(text).replace(/\*\*/g, '').match(/^([^:]{1,60}):\s*(.*)$/);
+  if (!tpl || !m) return setParagraphRuns(doc, tpl ? tpl.cloneNode(true) : doc.createElementNS(W, 'w:p'), inlineRuns(text));
+  const p = tpl.cloneNode(true);
+  stripNumbering(p);
+  return setLabelValue(doc, p, m[1].trim(), m[2].trim());
+}
+const nlab = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+// Preenche a tabela de identificação do modelo com os dados do cadastro; células de exemplo sem dado ficam vazias.
+function fillIdTable(doc, tbl, content) {
+  const values = new Map();
+  for (const line of String(content || '').split('\n')) {
+    const m = line.match(/^([^:]{1,60}):\s*(.*)$/);
+    if (m) values.set(nlab(m[1]), m[2].trim() === '—' ? '' : m[2].trim());
+  }
+  const find = (label) => {
+    const n = nlab(label);
+    if (!n) return undefined;
+    if (values.has(n)) return values.get(n);
+    for (const [k, v] of values) if (k.startsWith(n) || n.startsWith(k)) return v;
+    return undefined;
+  };
+  const setCell = (tc, text) => {
+    const ps = kids(tc, 'w:p');
+    const first = ps[0] || tc.appendChild(doc.createElementNS(W, 'w:p'));
+    ps.slice(1).forEach((p) => tc.removeChild(p));
+    const st = runStyles(first);
+    setLabelValue(doc, first, null, text, { label: null, value: st.value || st.label });
+  };
+  for (const tr of desc(tbl, 'w:tr')) {
+    const cells = kids(tr, 'w:tc');
+    for (let i = 0; i < cells.length; i++) {
+      const txt = kids(cells[i], 'w:p').map((p) => paragraphText(p)).join(' ').trim();
+      const inline = txt.match(/^([^:]{1,60}):\s*(.*)$/);
+      if (inline && inline[2]) {
+        // "Nome: Pedro" na mesma célula.
+        const v = find(inline[1]);
+        const p = kids(cells[i], 'w:p')[0];
+        kids(cells[i], 'w:p').slice(1).forEach((x) => cells[i].removeChild(x));
+        setLabelValue(doc, p, inline[1].trim(), v ?? '');
+        continue;
+      }
+      const label = txt.replace(/:\s*$/, '');
+      if (txt && i + 1 < cells.length && find(label) !== undefined) {
+        setCell(cells[i + 1], find(label) || '');
+        i++;
+      } else if (txt && i + 1 < cells.length && /:\s*$/.test(txt)) {
+        setCell(cells[i + 1], ''); // rótulo do modelo sem dado correspondente: não deixa o exemplo
+        i++;
+      }
+    }
+  }
+  return tbl;
+}
+
 // ---------- A) a partir do .docx da terapeuta ----------
 export async function buildFromTemplate(templateBuffer, formatting, model) {
   const zip = await JSZip.loadAsync(templateBuffer);
@@ -126,7 +210,16 @@ export async function buildFromTemplate(templateBuffer, formatting, model) {
   const listS = sample(formatting.listIndex);
   const compactS = sample(formatting.compactIndex) || bodyS;
   const titleS = sample(formatting.titleIndex) || h1;
-  const keep = (formatting.preambleKeep || []).map((i) => children[i]).filter(Boolean).map((n) => n.cloneNode(true));
+  // Cabeçalho do corpo: tudo o que é fixo no modelo (logotipo, nome da clínica, endereço, espaçamentos).
+  const titleN = normTitle(model.title || '');
+  const keep = (formatting.preambleAll || formatting.preambleKeep || []).map((i) => children[i]).filter(Boolean)
+    .filter((n) => !(n.nodeName === 'w:p' && titleN && normTitle(paragraphText(n)) === titleN)).map((n) => n.cloneNode(true));
+  const samples = formatting.sectionSamples || {};
+  const closingS = formatting.closing ? {
+    date: sample(formatting.closing.dateIndex), line: sample(formatting.closing.lineIndex),
+    names: (formatting.closing.nameIndexes || []).map(sample).filter(Boolean),
+  } : null;
+  const tableAt = (idx) => (idx != null && children[idx] && children[idx].nodeName === 'w:tbl' ? children[idx] : null);
 
   const para = (tpl, runs, { list = false } = {}) => {
     let p;
@@ -144,19 +237,30 @@ export async function buildFromTemplate(templateBuffer, formatting, model) {
   if (model.title) add(para(titleS, [{ text: model.title }]));
 
   for (const s of model.sections) {
+    const sm = samples[s.templateKey || s.key] || {};
+    const hS = sample(sm.heading) || (s.level === 2 ? h2 : h1);
+    const bS = sample(sm.body) || bodyS;
+    const lS = sample(sm.list) || listS;
+    const cS = sample(sm.compact) || compactS;
     if (formatting.blankBeforeHeading) add(blank());
-    const hp = para(s.level === 2 ? h2 : h1, [{ text: s.title }]);
+    const hp = para(hS, [{ text: s.title }], { list: !!sample(sm.heading) });
     keepWithNext(doc, hp);
     add(hp);
+    // Identificação em tabela no modelo: preenche a própria tabela (mesmas bordas, larguras e fontes).
+    const tbl = s.type === 'identificacao' ? tableAt(sm.table) : null;
+    if (tbl) { add(fillIdTable(doc, tbl.cloneNode(true), s.content)); continue; }
     for (const b of contentBlocks(s.content, s.type === 'identificacao')) {
       if (b.type === 'li') {
-        if (listS) add(para(listS, inlineRuns(b.text), { list: true }));
-        else add(para(bodyS, [{ text: '•\t' }, ...inlineRuns(b.text)]));
+        if (lS) add(para(lS, inlineRuns(b.text), { list: true }));
+        else add(para(bS, [{ text: '•\t' }, ...inlineRuns(b.text)]));
+      } else if (b.compact) {
+        add(labelValuePara(doc, cS, b.text));
       } else {
-        add(para(b.compact ? compactS : bodyS, inlineRuns(b.text)));
+        add(para(bS, inlineRuns(b.text)));
       }
     }
   }
+  model._closing = closingS;
   await appendSignature({ zip, doc, add, para, bodyS, model });
   zip.file('word/document.xml', serializeXml(doc));
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
@@ -165,6 +269,25 @@ export async function buildFromTemplate(templateBuffer, formatting, model) {
 async function appendSignature({ zip, doc, add, para, bodyS, model }) {
   const sig = model.signature;
   if (!sig) return;
+  const cl = model._closing;
+  if (cl && (cl.line || cl.date)) {
+    // Fechamento no formato do modelo: mesmos alinhamentos, fontes e espaçamentos da terapeuta.
+    // O bloco de fechamento fica inteiro na mesma página (keepNext em todos, menos o último).
+    const block = [];
+    block.push(para(bodyS, [{ text: '' }]));
+    if (sig.dateLine) { block.push(para(cl.date || bodyS, [{ text: sig.dateLine }])); block.push(para(bodyS, [{ text: '' }])); }
+    if (sig.image) {
+      const run = await addImageRun(zip, doc, sig.image, 6, 2.5);
+      if (run) { const p = para(cl.line || bodyS, [{ text: '' }]); for (const r of kids(p, 'w:r')) p.removeChild(r); p.appendChild(run); setAlign(doc, p, 'center'); block.push(p); }
+    }
+    block.push(cl.line ? cl.line.cloneNode(true) : para(bodyS, [{ text: '_______________________________________' }]));
+    let lines = sig.lines.filter(Boolean);
+    // Mesmo número de linhas do modelo (ex.: "Terapeuta Ocupacional – CREFITO-3 12345" numa linha só).
+    if (cl.names.length >= 1 && lines.length > cl.names.length) lines = [...lines.slice(0, cl.names.length - 1), lines.slice(cl.names.length - 1).join(' – ')];
+    lines.forEach((l, i) => { const tpl = cl.names[Math.min(i, cl.names.length - 1)] || cl.line || bodyS; block.push(para(tpl, [{ text: l }])); });
+    block.forEach((p, i) => { if (i < block.length - 1) keepWithNext(doc, p); add(p); });
+    return;
+  }
   add(para(bodyS, [{ text: '' }]));
   if (sig.dateLine) { const p = para(bodyS, [{ text: sig.dateLine }]); setAlign(doc, p, 'right'); add(p); add(para(bodyS, [{ text: '' }])); }
   if (sig.image) {

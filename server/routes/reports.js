@@ -11,6 +11,7 @@ import { buildContext, clinicalBlock, loadGoals, aiSections } from '../services/
 import { deterministicChecks, missingImportant } from '../services/reportChecks.js';
 import { buildDocx, identificationText, orderedSections, fileSafe, DEFAULT_ID_FIELDS } from '../services/documentModel.js';
 import { docxToPdf, pdfToPngs } from '../services/pdf.js';
+import { ensureUserFonts } from '../services/fonts.js';
 import * as ai from '../ai/tasks.js';
 import { memoryBlock } from '../assistant/memory.js';
 import { onApproved } from '../assistant/learning.js';
@@ -561,6 +562,7 @@ reportsRouter.get('/:id/export/pdf', ah(async (req, res) => {
   const report = await getReport(req.user.id, req.params.id);
   requireContent(report);
   const { hit } = await renderDocx(req, report);
+  if (!hit.pdf) await ensureUserFonts(req.user.id);
   hit.pdf ||= await docxToPdf(hit.docx);
   await audit(req, 'report.export', 'report', report.id, { format: 'pdf', status: report.status });
   res.setHeader('Content-Type', 'application/pdf');
@@ -572,6 +574,7 @@ reportsRouter.get('/:id/preview', ah(async (req, res) => {
   const report = await getReport(req.user.id, req.params.id);
   requireContent(report);
   const { hit } = await renderDocx(req, report);
+  if (!hit.pdf) await ensureUserFonts(req.user.id);
   hit.pdf ||= await docxToPdf(hit.docx);
   hit.pages ||= await pdfToPngs(hit.pdf, { dpi: 96 });
   res.json({ pages: hit.pages, content_version: report.content_version });

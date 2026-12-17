@@ -13,6 +13,7 @@ import { detectImportType, mimeFor } from '../services/importExtract.js';
 import { loadImport, enqueueImport, checkDuplicates, importSummary } from '../services/importer.js';
 import { docxToPdf, pdfToPngs, officeConvert } from '../services/pdf.js';
 import { patientSchema } from './patients.js';
+import { addReportToFinal } from './consolidation.js';
 import { DEFAULT_STEPS, REPORT_KINDS, fieldByKey, kindLabel } from '../../shared/schema.js';
 
 export const importsRouter = express.Router();
@@ -182,7 +183,10 @@ importsRouter.post('/:id/confirm', ah(async (req, res) => {
   });
   if (result.new_patient) await audit(req, 'patient.create', 'patient', result.patient_id, { via: 'importacao' });
   await audit(req, 'import.confirm', 'import', i.id, { report: result.report_id, forced: b.force, approved: b.approve });
-  res.json(result);
+  // Um único relatório final por criança: a avaliação importada passa a ser um dos documentos dele.
+  let final = null;
+  try { final = await addReportToFinal(req, result.patient_id, result.report_id, { template_id: b.template_id || null, kind: b.kind }); } catch (e) { final = { error: e.message }; }
+  res.json({ ...result, final_report_id: final?.report_id || null, final_existing: !!final?.existing, final_reopened: !!final?.reopened });
 }));
 
 // Descartar: remove o arquivo enviado (ele não foi anexado a nenhum prontuário).

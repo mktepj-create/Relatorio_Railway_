@@ -18,7 +18,7 @@ export default function Reports() {
     <>
       <div className="page-head">
         <div><h1>Relatórios</h1><p>Avaliações, reavaliações e relatórios de evolução de todas as crianças.</p></div>
-        <div className="row"><button className="btn" onClick={() => setCons(true)}><Layers size={18} />Relatório consolidado</button><button className="btn primary" onClick={() => setModal(true)}><FilePlus2 size={18} />Novo relatório</button></div>
+        <div className="row"><button className="btn" onClick={() => setCons(true)}><Layers size={18} />Relatório final da criança</button><button className="btn primary" onClick={() => setModal(true)}><FilePlus2 size={18} />Novo relatório</button></div>
       </div>
       <div className="card">
         <div className="seg" style={{ marginBottom: 10 }}>
@@ -33,7 +33,7 @@ export default function Reports() {
                 <FileText size={20} className="muted" />
                 <div className="grow"><div className="title">{r.patient_name}</div><small>{kindLabel(r.kind)} · {fmtDate(r.assessment_date)}{r.approved_at ? ` · aprovado em ${fmtDate(r.approved_at)}` : ` · editado ${fmtDateTime(r.updated_at)}`}</small></div>
                 {r.progress != null && r.status === 'rascunho' && <div className="hide-mobile" style={{ width: 90 }}><div className="progress"><i style={{ width: `${r.progress}%` }} /></div></div>}
-                {r.consolidated && <span className="badge pri hide-mobile">consolidado</span>}{r.imported && <span className="badge hide-mobile">importado</span>}<span className={`badge ${r.status}`}>{STATUS_LABELS[r.status]}</span>
+                {r.consolidated && <span className="badge pri hide-mobile">relatório final</span>}{r.imported && <span className="badge hide-mobile">importado</span>}<span className={`badge ${r.status}`}>{STATUS_LABELS[r.status]}</span>
               </Link>
             ))}
           </div>

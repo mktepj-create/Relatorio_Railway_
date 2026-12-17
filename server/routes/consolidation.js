@@ -31,6 +31,23 @@ async function consolidatedReport(userId, id) {
 }
 const assertOpen = (r) => { if (r.status === 'aprovado') throw conflict('O relatório está aprovado. Reabra para edição antes de alterar os documentos.'); };
 
+// Um único relatório final por criança: devolve o existente (reabrindo se estava aprovado, quando pedido) ou cria.
+export async function finalReportFor(req, patient, b = {}, { reopen = false, reason = '' } = {}) {
+  const rows = (await q('SELECT * FROM reports WHERE owner_id=$1 AND patient_id=$2 ORDER BY created_at DESC', [req.user.id, patient.id])).rows;
+  const row = rows.find((r) => !!open(r.data).consolidation) || null;
+  if (row) {
+    if (reopen && row.status === 'aprovado') {
+      const cur = open(row.data);
+      cur.reopened = { at: new Date().toISOString(), reason };
+      const up = await one(`UPDATE reports SET status='rascunho', approved_at=NULL, approved_by=NULL, data=$3, version=version+1, updated_at=now() WHERE id=$1 AND owner_id=$2 RETURNING *`, [row.id, req.user.id, seal(cur)]);
+      await audit(req, 'report.reopen', 'report', row.id, { reason: 'novos documentos' });
+      return { row: up, existing: true, reopened: true };
+    }
+    return { row, existing: true, reopened: false };
+  }
+  return { row: await createConsolidated(req, patient, { kind: 'avaliacao_inicial', ...b }), existing: false, reopened: false };
+}
+
 async function createConsolidated(req, patient, b) {
   let templateId = b.template_id || null;
   if (templateId) await getTemplate(req.user.id, templateId);
@@ -63,8 +80,8 @@ async function addFileSource(req, report, { filename, mimetype, buffer, type, ha
 consolidationRouter.post('/consolidated', ah(async (req, res) => {
   const b = parse(z.object({ patient_id: z.string(), kind: z.enum(KINDS).default('avaliacao_inicial'), template_id: z.string().nullable().optional(), title: z.string().max(200).optional(), assessment_date: dateStr.optional() }), req.body);
   const patient = await getPatient(req.user.id, b.patient_id);
-  const row = await createConsolidated(req, patient, b);
-  res.status(201).json(mapReport(row));
+  const f = await finalReportFor(req, patient, b);
+  res.status(f.existing ? 200 : 201).json({ ...mapReport(f.row), existing: f.existing });
 }));
 
 // Envio dos documentos SEM escolher a criança: identifica pelos documentos; se não estiver cadastrada, cadastra.
@@ -104,11 +121,19 @@ consolidationRouter.post('/consolidated/from-files', upload.array('files', 30), 
     created = true;
     await audit(req, 'patient.create', 'patient', row.id, { via: 'documentos' });
   }
-  const report = await createConsolidated(req, patient, { kind, template_id: templateId, extra: { auto_patient: { created, reasons: decision.reasons || [], warnings: decision.warnings, at: new Date().toISOString() } } });
-  for (const p of prepared) await addFileSource(req, report, { ...p, allowVision });
+  const autoInfo = { created, reasons: decision.reasons || [], warnings: decision.warnings, at: new Date().toISOString() };
+  const f = await finalReportFor(req, patient, { kind, template_id: templateId, extra: { auto_patient: autoInfo } }, { reopen: true, reason: 'Novos documentos enviados' });
+  const report = f.row;
+  const existingSources = f.existing ? await loadSources(req.user.id, report.id) : [];
+  let added = 0;
+  for (const p of prepared) {
+    if (existingSources.some((x) => x.file_sha256 === p.hash)) { rejected.push({ filename: p.filename, skipped: true, error: 'Este documento já está no relatório final desta criança.' }); continue; }
+    await addFileSource(req, report, { ...p, allowVision }); added++;
+  }
+  if (f.existing) decision.warnings.unshift(`Os documentos foram acrescentados ao relatório final que ${patient.name} já tinha${f.reopened ? ' (ele estava aprovado e foi reaberto; a versão aprovada está no histórico de versões)' : ''}. Consolide novamente e gere o relatório para incluir as novas informações.`);
   if (created && settings.ai.requireConsent) decision.warnings.push('Como a exigência de consentimento para IA está ativa, registre o consentimento no cadastro da criança para a leitura dos documentos.');
   await audit(req, 'report.sources_upload', 'report', report.id, { files: prepared.length, patient_created: created });
-  res.status(201).json({ report_id: report.id, patient_id: patient.id, patient_name: patient.name, patient_created: created, reasons: decision.reasons || [], warnings: decision.warnings, rejected });
+  res.status(201).json({ report_id: report.id, patient_id: patient.id, patient_name: patient.name, patient_created: created, existing_report: f.existing, reopened: f.reopened, added, reasons: decision.reasons || [], warnings: decision.warnings, rejected });
 }));
 
 consolidationRouter.get('/:id/sources', ah(async (req, res) => {
@@ -256,3 +281,16 @@ consolidationRouter.post('/:id/consolidate', ah(async (req, res) => {
   await audit(req, 'report.consolidate', 'report', r.id, { documents: result.doc_map.length });
   res.json({ consolidation: decodeForDisplay(patient, s, mapReport(row).consolidation) });
 }));
+
+// Avaliação importada entra automaticamente no relatório final da criança.
+export async function addReportToFinal(req, patientId, originReportId, { template_id = null, kind = 'avaliacao_inicial' } = {}) {
+  const patient = await getPatient(req.user.id, patientId);
+  const f = await finalReportFor(req, patient, { kind, template_id }, { reopen: true, reason: 'Nova avaliação importada' });
+  const used = await loadSources(req.user.id, f.row.id);
+  if (used.some((u) => u.origin_report_id === originReportId)) return { report_id: f.row.id, existing: f.existing, reopened: f.reopened };
+  const o = await getReport(req.user.id, originReportId);
+  const row = await one(`INSERT INTO report_sources(owner_id, report_id, kind, status, origin_report_id, doc_date, data) VALUES ($1,$2,'relatorio','processando',$3,$4,$5) RETURNING id`,
+    [req.user.id, f.row.id, o.id, o.assessment_date, seal({ filename: o.imported?.filename || `${kindLabel(o.kind)} de ${o.assessment_date ? o.assessment_date.split('-').reverse().join('/') : 's/d'}`, title: o.imported?.filename || o.title || kindLabel(o.kind), file_id: o.imported?.file_id || null })]);
+  enqueueSource(req.user.id, row.id);
+  return { report_id: f.row.id, existing: f.existing, reopened: f.reopened };
+}

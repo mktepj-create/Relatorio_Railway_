@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { Pencil, Archive, ArchiveRestore, Trash2, FilePlus2, FileText, CalendarPlus, Target, GitCompare, FolderOpen, Clock, Sparkles, Plus, Upload, Download, Check, X, Wand2, ChevronDown, Layers } from 'lucide-react';
+import { Pencil, Archive, ArchiveRestore, Trash2, FilePlus2, FileText, CalendarPlus, Target, GitCompare, FolderOpen, Clock, Sparkles, Plus, Upload, Download, Check, X, Wand2, ChevronDown, Layers, AlertTriangle } from 'lucide-react';
 import { get, post, put, del, upload, download, fmtDate, fmtDateTime, todayISO } from '../api.js';
 import { kindLabel, STATUS_LABELS, REPORT_KINDS } from '@shared/schema.js';
 import { Modal, Field, Empty, Skeleton, AutoTextarea, Chips, Spinner, useAction, useConfirm, useToast } from '../ui.jsx';
@@ -33,6 +33,7 @@ export default function Patient() {
   if (err) return <div className="card"><h2>Criança não encontrada</h2><p className="ink2">{err.message}</p><Link className="btn mt" to="/pacientes">Voltar</Link></div>;
   if (!p) return <div className="card"><Skeleton lines={6} /></div>;
   const name = p.name || p.identifier;
+  const finalRep = reports.find((r) => r.consolidated);
 
   const archive = async () => {
     const a = p.status !== 'arquivado';
@@ -55,13 +56,13 @@ export default function Patient() {
         </div>
         <div className="row">
           <button className="btn" onClick={() => setEdit(true)}><Pencil size={17} />Editar cadastro</button>
-          <button className="btn" onClick={() => setNewCons(true)}><Layers size={17} />Relatório consolidado</button>
+          {finalRep ? <Link className="btn" to={`/relatorios/${finalRep.id}`}><Layers size={17} />Relatório final</Link> : <button className="btn" onClick={() => setNewCons(true)}><Layers size={17} />Relatório final</button>}
           <Link className="btn" to={`/importar?crianca=${p.id}`}><Upload size={17} />Importar avaliação</Link>
           <button className="btn primary" onClick={() => setNewRep(true)}><FilePlus2 size={17} />Novo relatório</button>
         </div>
       </div>
       <div className="tabs" role="tablist">{TABS.map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={`tab ${tab === k ? 'on' : ''}`} onClick={() => setTab(k)}>{l}{k === 'relatorios' && <span className="count">{reports.length}</span>}</button>)}</div>
-      {tab === 'resumo' && <Summary p={p} reports={reports} onArchive={archive} onDelete={remove} setTab={setTab} />}
+      {tab === 'resumo' && <Summary p={p} reports={reports} onArchive={archive} onDelete={remove} setTab={setTab} finalRep={finalRep} onNewFinal={() => setNewCons(true)} />}
       {tab === 'relatorios' && <ReportsTab reports={reports} onNew={() => setNewRep(true)} onConsolidated={() => setNewCons(true)} patientId={p.id} />}
       {tab === 'atendimentos' && <Attendances key={rev} p={p} />}
       {tab === 'plano' && <Goals key={rev} p={p} reports={reports} />}
@@ -75,8 +76,9 @@ export default function Patient() {
   );
 }
 
-function Summary({ p, reports, onArchive, onDelete, setTab }) {
-  const last = reports.find((r) => r.status === 'aprovado');
+function Summary({ p, reports, onArchive, onDelete, setTab, finalRep, onNewFinal }) {
+  const last = reports.find((r) => r.status === 'aprovado' && !r.consolidated);
+  const [busy, run] = useAction();
   return (
     <div className="grid2" style={{ alignItems: 'start' }}>
       <section className="card">
@@ -98,6 +100,20 @@ function Summary({ p, reports, onArchive, onDelete, setTab }) {
         {p.notes && <><h3 className="mt">Informações complementares</h3><p className="pre ink2" style={{ marginTop: 6 }}>{p.notes}</p></>}
       </section>
       <div className="stack" style={{ gap: 18 }}>
+        <section className="card stack" style={{ borderColor: 'var(--pri)' }}>
+          <div className="card-head"><h2 className="row"><Layers size={19} />Relatório final</h2>{finalRep && <span className={`badge ${finalRep.status}`}>{STATUS_LABELS[finalRep.status]}</span>}</div>
+          {finalRep ? <>
+            <p className="ink2">Um único relatório reunindo todos os documentos e avaliações de {p.name || p.identifier}, no layout do seu modelo.{finalRep.has_content ? '' : ' Ainda não foi gerado.'}</p>
+            <div className="row">
+              <Link className="btn primary sm" to={`/relatorios/${finalRep.id}`}>Abrir</Link>
+              {finalRep.has_content && <button className="btn sm" disabled={!!busy} onClick={() => run('w', () => download(`/reports/${finalRep.id}/export/docx`))}><Download size={15} />Word</button>}
+              {finalRep.has_content && <button className="btn sm" disabled={!!busy} onClick={() => run('p', () => download(`/reports/${finalRep.id}/export/pdf`))}>{busy === 'p' ? <Spinner /> : <Download size={15} />}PDF</button>}
+            </div>
+          </> : <>
+            <p className="ink2">Envie todos os documentos e avaliações desta criança para gerar um único relatório no layout do seu modelo.</p>
+            <button className="btn primary sm" style={{ alignSelf: 'flex-start' }} onClick={onNewFinal}>Criar relatório final</button>
+          </>}
+        </section>
         <section className="card">
           <h2>Situação</h2>
           <p className="ink2" style={{ marginTop: 6 }}>{last ? <>Última avaliação aprovada: <Link to={`/relatorios/${last.id}`}>{kindLabel(last.kind)} de {fmtDate(last.assessment_date)}</Link></> : 'Nenhum relatório aprovado ainda.'}</p>
@@ -120,11 +136,11 @@ function Summary({ p, reports, onArchive, onDelete, setTab }) {
 function ReportsTab({ reports, onNew, onConsolidated, patientId }) {
   return (
     <section className="card">
-      <div className="card-head"><h2>Relatórios e avaliações</h2><div className="row"><button className="btn sm" onClick={onConsolidated}><Layers size={16} />Consolidado</button><Link className="btn sm" to={`/importar?crianca=${patientId}`}><Upload size={16} />Importar</Link><button className="btn primary sm" onClick={onNew}><FilePlus2 size={16} />Novo</button></div></div>
-      {reports.length ? <div className="list">{reports.map((r) => (
+      <div className="card-head"><h2>Relatórios e avaliações</h2><div className="row">{!reports.some((r) => r.consolidated) && <button className="btn sm" onClick={onConsolidated}><Layers size={16} />Relatório final</button>}<Link className="btn sm" to={`/importar?crianca=${patientId}`}><Upload size={16} />Importar</Link><button className="btn primary sm" onClick={onNew}><FilePlus2 size={16} />Novo</button></div></div>
+      {reports.length ? <div className="list">{[...reports].sort((a, b) => (b.consolidated ? 1 : 0) - (a.consolidated ? 1 : 0)).map((r) => (
         <Link key={r.id} to={`/relatorios/${r.id}`} className="list-item"><FileText size={20} className="muted" />
           <div className="grow"><div className="title">{kindLabel(r.kind)} — {fmtDate(r.assessment_date)}</div><small>{r.approved_at ? `aprovado em ${fmtDate(r.approved_at)}` : `editado ${fmtDateTime(r.updated_at)}`}</small></div>
-          {r.imported && <span className="badge hide-mobile">importado</span>}{r.consolidated && <span className="badge pri hide-mobile">consolidado</span>}<span className={`badge ${r.status}`}>{STATUS_LABELS[r.status]}</span></Link>
+          {r.imported && <span className="badge hide-mobile">importado · fonte do relatório final</span>}{r.consolidated && <span className="badge pri">relatório final</span>}<span className={`badge ${r.status}`}>{STATUS_LABELS[r.status]}</span></Link>
       ))}</div> : <Empty icon={FileText} title="Nenhum relatório"><div className="row"><button className="btn primary sm" onClick={onNew}>Iniciar avaliação</button><Link className="btn sm" to={`/importar?crianca=${patientId}`}>Importar avaliação já realizada</Link></div></Empty>}
     </section>
   );
@@ -431,8 +447,9 @@ function NewConsolidated({ patient, onClose }) {
   const [busy, run] = useAction();
   useEffect(() => { get('/templates').then((t) => { const ready = t.filter((x) => x.status === 'pronto'); setTemplates(ready); const d = ready.find((x) => x.is_default) || ready[0]; if (d) setF((x) => ({ ...x, template_id: d.id, kind: d.kind })); }).catch(() => {}); }, []);
   const create = () => run('c', async () => { const r = await post('/reports/consolidated', { patient_id: patient.id, ...f, template_id: f.template_id || null }); nav(`/relatorios/${r.id}`); });
+  const tplPdf = templates.find((t) => t.id === f.template_id)?.source_type === 'pdf';
   return (
-    <Modal title="Relatório consolidado" onClose={onClose} footer={<><button className="btn ghost" onClick={onClose}>Cancelar</button><button className="btn primary" disabled={!!busy} onClick={create}>{busy ? <Spinner /> : 'Criar e enviar documentos'}</button></>}>
+    <Modal title="Relatório final" onClose={onClose} footer={<><button className="btn ghost" onClick={onClose}>Cancelar</button><button className="btn primary" disabled={!!busy} onClick={create}>{busy ? <Spinner /> : 'Criar e enviar documentos'}</button></>}>
       <p className="ink2">Envie todos os documentos e avaliações de <b>{patient.name || patient.identifier}</b>. A IA lê cada um por inteiro, cruza as informações, você complementa o que faltar e recebe um único relatório no seu modelo, para revisar e editar livremente.</p>
       <Field label="Modelo de relatório" hint={templates.length ? 'O relatório segue a estrutura, a linguagem e o padrão de escrita deste modelo.' : 'Nenhum modelo cadastrado: será usada a estrutura padrão. Cadastre seu modelo em "Modelos de relatório" para o resultado seguir o seu padrão.'}>
         <select className="input" value={f.template_id} onChange={(e) => { const t = templates.find((x) => x.id === e.target.value); setF({ ...f, template_id: e.target.value, kind: t?.kind || f.kind }); }}>
@@ -440,6 +457,7 @@ function NewConsolidated({ patient, onClose }) {
           {templates.map((t) => <option key={t.id} value={t.id}>{t.name} ({kindLabel(t.kind)})</option>)}
         </select>
       </Field>
+      {tplPdf && <div className="banner warn"><AlertTriangle size={18} /><span>Este modelo está em PDF: o texto segue sua estrutura e escrita, mas o layout exato (fontes, cores, cabeçalho) só é reproduzido com o modelo em Word. Envie a versão .docx em "Modelos de relatório".</span></div>}
       <div className="grid2">
         <Field label="Tipo de documento"><select className="input" value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}>{REPORT_KINDS.map((k) => <option key={k.v} value={k.v}>{k.l}</option>)}</select></Field>
         <Field label="Data do relatório"><input className="input" type="date" value={f.assessment_date} onChange={(e) => setF({ ...f, assessment_date: e.target.value })} /></Field>

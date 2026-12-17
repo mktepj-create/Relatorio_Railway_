@@ -90,7 +90,37 @@ export function captureDocxFormatting(blocks, structure) {
   // O modelo separa seções com parágrafo vazio antes do título?
   const byIndex = new Map(blocks.map((b) => [b.index, b]));
   const withBlank = indices.slice(1).filter((i) => { const prev = byIndex.get(i - 1); return prev && prev.kind === 'p' && !prev.text && !prev.hasDrawing; }).length;
+  // Amostras de formatação POR SEÇÃO (cada seção do modelo pode ter título, corpo, listas e tabelas próprios).
+  const order = (structure.sections || []).filter((s) => matched[s.key] != null).map((s) => ({ key: s.key, at: matched[s.key] })).sort((a, b) => a.at - b.at);
+  const sectionSamples = {};
+  order.forEach((o, i) => {
+    const end = order[i + 1]?.at ?? blocks.length;
+    const region = blocks.filter((b) => b.index > o.at && b.index < end);
+    const rp = region.filter((b) => b.kind === 'p');
+    const lv = (b) => b.text.length > 2 && b.text.length < 160 && /^[^:]{2,45}:/.test(b.text);
+    sectionSamples[o.key] = {
+      heading: o.at,
+      body: rp.find((b) => !b.isList && !b.hasDrawing && b.text.length > 60 && !lv(b))?.index ?? null,
+      list: rp.find((b) => b.isList && b.text.length > 2)?.index ?? null,
+      compact: rp.find((b) => !b.isList && lv(b))?.index ?? null,
+      table: region.find((b) => b.kind === 'tbl')?.index ?? null,
+    };
+  });
+  // Fechamento do modelo (local e data, linha de assinatura e linhas do nome/registro), usado como molde.
+  const textOrder = order.filter((o) => (structure.sections || []).find((x) => x.key === o.key)?.type !== 'assinatura');
+  const lastStart = textOrder.length ? textOrder[textOrder.length - 1].at : -1;
+  const tail = paras.filter((p) => p.index > lastStart).slice(-14);
+  const lineIdx = tail.find((p) => /_{6,}/.test(p.text))?.index ?? null;
+  const dateIdx = tail.find((p) => /\d{1,2}\s+de\s+[a-zç]+\s+de\s+\d{4}|\d{2}\/\d{2}\/\d{4}/i.test(p.text) && p.text.length < 90)?.index ?? null;
+  const nameIdx = lineIdx != null ? paras.filter((p) => p.index > lineIdx && p.text && p.text.length < 90).slice(0, 4).map((p) => p.index) : [];
+  const closing = lineIdx != null || dateIdx != null ? { lineIndex: lineIdx, dateIndex: dateIdx, nameIndexes: nameIdx } : null;
+  // Cabeçalho no corpo do documento (antes do primeiro título): mantém o que é fixo (logotipo, nome da clínica,
+  // endereço, linhas em branco) e descarta o que parece dado de exemplo (rótulo: valor, datas).
+  const looksData = (t) => /^[^:]{2,45}:\s*\S/.test(t) || /\d{1,2}\/\d{1,2}\/\d{2,4}/.test(t);
+  const preambleAll = blocks.filter((b) => (firstHeading == null ? false : b.index < firstHeading) && b.index !== title?.index
+    && (b.kind === 'p' ? (b.hasDrawing || !looksData(b.text)) : (b.hasDrawing && !looksData(b.text)))).map((b) => b.index);
   return {
+    v: 2, sectionSamples, closing, preambleAll,
     blankBeforeHeading: indices.length > 1 && withBlank >= (indices.length - 1) / 2,
     matched, headingByLevel, bodyIndex: body?.index ?? null, listIndex: list?.index ?? null, compactIndex: compact?.index ?? null,
     titleIndex: title?.index ?? null, firstHeading, preambleKeep,

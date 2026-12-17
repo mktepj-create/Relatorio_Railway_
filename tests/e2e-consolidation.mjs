@@ -76,6 +76,9 @@ await step('Cria o relatório consolidado com o modelo e a etapa de complementa�
   assert.deepEqual(r.steps, ['complemento']);
   assert.deepEqual(r.sources, []);
   assert.equal((await api('POST', `/api/reports/${S.r.id}/generate`, {})).status, 400, 'não gera sem documentos');
+  const again = await api('POST', '/api/reports/consolidated', { patient_id: S.p.id });
+  assert.equal(again.status, 200);
+  assert.equal(again.body.id, S.r.id, 'um único relatório final por criança');
 });
 
 await step('Vários documentos de uma vez: Word, PDF digitalizado, foto e texto', async () => {
@@ -313,6 +316,66 @@ await step('Sem nome da criança nos documentos: nada é cadastrado e a terapeut
   assert.equal(r.status, 400);
   assert.ok(/nome da criança/.test(r.body.error));
   assert.equal((await db('SELECT count(*)::int n FROM reports'))[0].n, before);
+});
+
+await step('Relatório final aprovado é reaberto ao chegarem novos documentos (versão aprovada preservada)', async () => {
+  ok(await api('POST', `/api/reports/${S.r.id}/approve`, { acknowledge: true }));
+  const r = ok(await api('POST', '/api/reports/consolidated/from-files', undefined, { form: files([['nova_sessao.txt', Buffer.from('EVOLUÇÃO\nNome: Pedro Exemplo\nData de nascimento: 10/02/2019\nData da avaliação: 10/12/2024\n\n1. EVOLUÇÃO\nPedro aceitou participar de atividades com espuma e areia molhada durante toda a sessão.'), 'text/plain']]) }), 201);
+  assert.equal(r.report_id, S.r.id);
+  assert.equal(r.reopened, true);
+  const rep = ok(await api('GET', `/api/reports/${S.r.id}`));
+  assert.equal(rep.status, 'rascunho');
+  assert.ok(rep.reopened);
+  const vers = ok(await api('GET', `/api/reports/${S.r.id}/versions`));
+  assert.ok(vers.some((v) => v.reason === 'Versão aprovada'));
+  const list = ok(await api('GET', `/api/patients/${S.p.id}/reports`));
+  assert.equal(list.filter((x) => x.consolidated).length, 1, 'continua um único relatório final');
+  await waitSources(S.r.id);
+});
+
+await step('Layout idêntico ao modelo Word: cores e itálico por seção, tabela de identificação, cabeçalho e fechamento', async () => {
+  const fd = new FormData();
+  fd.append('kind', 'avaliacao_inicial');
+  fd.append('file', new Blob([fs.readFileSync(path.join(FIX, 'modelo_rico.docx'))], { type: DOCX }), 'modelo_rico.docx');
+  const t = ok(await api('POST', '/api/templates', undefined, { form: fd }), 201);
+  for (let i = 0; i < 60; i++) { const x = ok(await api('GET', `/api/templates/${t.id}`)); if (x.status === 'pronto') break; await new Promise((r) => setTimeout(r, 200)); }
+  ok(await api('PUT', '/api/system/settings', { profile: { name: 'Rita Moraes', council: 'CREFITO-3', councilNumber: '999-TO', city: 'Campinas' } }));
+  const rep = ok(await api('POST', '/api/reports', { patient_id: S.p.id, kind: 'avaliacao_inicial', template_id: t.id }), 201);
+  const g = await sse(`/api/reports/${rep.id}/generate`, {});
+  assert.ok(g.events.some((e) => e.ev === 'done'));
+  const res = await api('GET', `/api/reports/${rep.id}/export/docx`, undefined, { raw: true });
+  const zip = await JSZip.loadAsync(Buffer.from(await res.arrayBuffer()));
+  const xml = await zip.file('word/document.xml').async('string');
+  const styles = await zip.file('word/styles.xml').async('string');
+  assert.ok(/Georgia/.test(styles), 'fonte do modelo');
+  for (const c of ['1F4E79', 'C0504D', '37863C', '7F3F98']) assert.ok(xml.includes(`w:val="${c}"`), `cor do título ${c}`);
+  assert.ok(/<w:i\/>/.test(xml), 'itálico da seção 3 preservado');
+  assert.ok(/<w:tbl>/.test(xml) && xml.includes('Pedro Exemplo') && xml.includes('10/02/2019'), 'tabela de identificação preenchida com o cadastro');
+  assert.ok(!xml.includes('Maria Exemplo') && !xml.includes('01/01/2018') && !xml.includes('José Exemplo'), 'nenhum dado de exemplo do modelo');
+  assert.ok(xml.includes('Clínica Girassol'), 'cabeçalho do corpo mantido');
+  assert.ok(xml.includes('Terapeuta Ocupacional – CREFITO-3 999-TO'), 'fechamento no mesmo número de linhas do modelo');
+  const hdr = Object.keys(zip.files).filter((n) => /word\/header/.test(n));
+  assert.ok(hdr.length && (await zip.file(hdr[0]).async('string')).includes('Clínica Girassol'), 'cabeçalho da página do modelo');
+  const pdf = await api('GET', `/api/reports/${rep.id}/export/pdf`, undefined, { raw: true });
+  assert.equal(pdf.status, 200);
+  S.richTpl = t.id;
+  ok(await api('DELETE', `/api/reports/${rep.id}`, {}));
+});
+
+await step('Fontes do modelo: detecta a que falta no servidor e instala a fonte enviada', async () => {
+  const f = ok(await api('GET', `/api/templates/${S.richTpl}/fonts`));
+  const georgia = f.fonts.find((x) => x.name === 'Georgia');
+  assert.ok(georgia, JSON.stringify(f));
+  assert.ok(['ausente', 'instalada'].includes(georgia.status));
+  const bad = await api('POST', '/api/fonts', undefined, { form: files([['falsa.ttf', Buffer.from('não é fonte'), 'font/ttf']]) });
+  assert.equal(bad.status, 400);
+  const ttf = execFileSync('fc-list', ['--format', '%{file}\n']).toString().split('\n').find((x) => /\.ttf$/i.test(x) && !/\[/.test(x));
+  const up = ok(await api('POST', '/api/fonts', undefined, { form: files([[path.basename(ttf), fs.readFileSync(ttf), 'font/ttf']]) }), 201);
+  assert.ok(up.added[0].family);
+  const list = ok(await api('GET', '/api/fonts'));
+  assert.equal(list.length, 1);
+  ok(await api('DELETE', `/api/fonts/${list[0].file_id}`));
+  assert.equal(ok(await api('GET', '/api/fonts')).length, 0);
 });
 
 await step('Isolamento: outra conta não vê documentos nem consolida', async () => {

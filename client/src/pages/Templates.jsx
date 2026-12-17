@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Upload, LayoutTemplate, Star, ArrowLeft, ArrowUp, ArrowDown, Trash2, Plus, RefreshCw, Download, AlertTriangle, CheckCircle2, FileType2, FileText } from 'lucide-react';
-import { get, post, put, del, upload, download, fmtDateTime } from '../api.js';
+import { get, post, put, del, upload, uploadMany, download, fmtDateTime } from '../api.js';
 import { REPORT_KINDS, kindLabel } from '@shared/schema.js';
 import { Field, Empty, Skeleton, AutoTextarea, Spinner, useAction, useConfirm, useToast } from '../ui.jsx';
 
@@ -112,6 +112,8 @@ function TemplateDetail({ id }) {
                 ? <span className="badge err"><AlertTriangle size={13} />{t.formatting.unmatched.length} título(s) não localizados no arquivo</span>
                 : <span className="badge aprovado"><CheckCircle2 size={13} />Formatação do Word capturada</span>)}
             </div>
+            {t.source_type === 'pdf' && <div className="banner warn"><AlertTriangle size={18} /><span><b>Modelo em PDF:</b> a estrutura e o estilo de escrita são seguidos, mas o layout (fontes, cores, cabeçalho, tabelas) não pode ser copiado de um PDF. Para o relatório sair <b>exatamente</b> com o layout do seu modelo, envie a versão em Word (.docx) do mesmo modelo.</span></div>}
+            {t.source_type === 'docx' && <TemplateFonts id={id} />}
             {t.headerFooter?.length > 0 && <small className="muted">Detectado: {t.headerFooter.map((h) => `${h.part}${h.hasImage ? ' com imagem' : ''}${h.text ? ` "${h.text.slice(0, 60)}"` : ''}`).join(' · ')}{t.fonts?.default ? ` · fonte ${t.fonts.default}${t.fonts.size ? ` ${t.fonts.size}pt` : ''}` : ''}</small>}
           </section>
 
@@ -164,5 +166,34 @@ function TemplateDetail({ id }) {
         </div>
       )}
     </>
+  );
+}
+
+// Fontes do modelo: o Word usa as fontes do computador; o PDF é gerado no servidor e precisa delas instaladas lá.
+function TemplateFonts({ id }) {
+  const [d, setD] = useState(null);
+  const [busy, run] = useAction();
+  const input = useRef(null);
+  const toast = useToast();
+  const load = () => get(`/templates/${id}/fonts`).then(setD).catch(() => setD({ fonts: [] }));
+  useEffect(() => { load(); }, [id]); // eslint-disable-line
+  if (!d?.fonts?.length) return null;
+  const missing = d.fonts.filter((f) => f.status === 'ausente');
+  const send = (files) => run('f', async () => {
+    const r = await uploadMany('/fonts', [...files]);
+    toast(`Fonte(s) instalada(s): ${r.added.map((a) => a.family).join(', ')}.`);
+    if (input.current) input.current.value = '';
+    await load();
+  });
+  return (
+    <div className={`banner ${missing.length ? 'warn' : 'ok'}`} style={{ alignItems: 'flex-start' }}>
+      {missing.length ? <AlertTriangle size={18} /> : <CheckCircle2 size={18} />}
+      <div className="stack tight" style={{ flex: 1 }}>
+        <span><b>Fontes do modelo:</b> {d.fonts.map((f) => `${f.name}${f.status === 'instalada' ? ' ✓' : f.status === 'compativel' ? ` ✓ (equivalente de mesmas medidas: ${f.substitute})` : ' — falta no servidor'}`).join(' · ')}</span>
+        {missing.length > 0 && <span>O Word exportado usa a fonte do seu computador e fica idêntico. Para o <b>PDF</b> sair com a mesma fonte, envie o arquivo de: <b>{missing.map((f) => f.name).join(', ')}</b> (.ttf ou .otf — no Windows, em C:\\Windows\\Fonts; no Mac, no app Catálogo de Fontes, "Mostrar no Finder"). Envie também as variações negrito e itálico, se o modelo usar.</span>}
+        {missing.length > 0 && <div><button className="btn sm" disabled={!!busy} onClick={() => input.current?.click()}>{busy ? <Spinner label="Instalando…" /> : <><Upload size={15} />Enviar arquivos da fonte</>}</button>
+          <input ref={input} type="file" multiple accept=".ttf,.otf,.ttc" hidden onChange={(e) => send(e.target.files)} /></div>}
+      </div>
+    </div>
   );
 }

@@ -4,6 +4,7 @@ import { buildFromTemplate, buildFromScratch } from './docxBuilder.js';
 import { ageAt, kindLabel } from '../../shared/schema.js';
 import { defaultSectionsFor } from '../ai/tasks.js';
 import { log } from '../lib/http.js';
+import { captureDocxFormatting } from './templateParser.js';
 
 const fmt = (d) => (d ? String(d).slice(0, 10).split('-').reverse().join('/') : '');
 const MONTHS = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
@@ -76,10 +77,12 @@ export async function buildDocx({ userId, report, patient, template, settings })
       lines: signatureLines(settings), image: sigImage,
     },
   };
-  if (template?.source_type === 'docx' && template.file_id && template.formatting) {
+  if (template?.source_type === 'docx' && template.file_id && (template.formatting || template.blocks)) {
     try {
       const f = await getFile(userId, template.file_id);
-      return await buildFromTemplate(f.buffer, template.formatting, model);
+      // Molde recalculado a partir do arquivo do modelo (inclui amostras por seção, tabela de identificação e fechamento).
+      const formatting = template.blocks?.length && template.structure ? captureDocxFormatting(template.blocks, template.structure) : template.formatting;
+      return await buildFromTemplate(f.buffer, formatting, model);
     } catch (e) {
       log('error', 'docx template build failed, falling back', { error: e.message });
     }

@@ -24,15 +24,15 @@ export default function ConsolidatedFromFiles({ onClose }) {
     setBusy(true);
     try {
       const r = await uploadMany('/reports/consolidated/from-files', files, { template_id: f.template_id, kind: f.kind, allowVision: f.vision ? 'true' : '' });
-      toast(r.patient_created ? `${r.patient_name} foi cadastrada(o) com os dados dos documentos.` : `Documentos associados a ${r.patient_name}.`);
+      toast(r.patient_created ? `${r.patient_name} foi cadastrada(o) com os dados dos documentos.` : r.existing_report ? `${r.added} documento(s) acrescentado(s) ao relatório final de ${r.patient_name}.` : `Documentos associados a ${r.patient_name}.`);
       (r.rejected || []).filter((x) => !x.skipped).forEach((x) => toast(`${x.filename}: ${x.error}`, 'err'));
       nav(`/relatorios/${r.report_id}`);
     } catch (e) { toast(e, 'err'); setBusy(false); }
   };
   return (
-    <Modal title="Relatório consolidado" size="lg" onClose={busy ? undefined : onClose} footer={<><button className="btn ghost" onClick={onClose} disabled={busy}>Cancelar</button>
+    <Modal title="Relatório final da criança" size="lg" onClose={busy ? undefined : onClose} footer={<><button className="btn ghost" onClick={onClose} disabled={busy}>Cancelar</button>
       <button className="btn primary" disabled={!files.length || busy} onClick={send}>{busy ? <Spinner label="Lendo e identificando a criança…" /> : `Enviar ${files.length || ''} documento(s)`}</button></>}>
-      <p className="ink2">Envie todos os documentos de <b>uma</b> criança. A plataforma lê nome, nascimento, responsáveis, escola e diagnóstico nos próprios documentos: se a criança já estiver cadastrada, usa o cadastro; se não, <b>cadastra automaticamente</b>. Depois você confere tudo no relatório.</p>
+      <p className="ink2">Envie todos os documentos de <b>uma</b> criança — o resultado é <b>um único relatório final</b>, no layout do seu modelo. Se a criança já tiver um relatório final, os documentos são acrescentados a ele. A plataforma lê nome, nascimento, responsáveis, escola e diagnóstico nos próprios documentos: se a criança já estiver cadastrada, usa o cadastro; se não, <b>cadastra automaticamente</b>. Depois você confere tudo no relatório.</p>
       <div className={`dropzone card ${drag ? 'over' : ''}`} style={{ minHeight: 150 }}
         onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={(e) => { e.preventDefault(); setDrag(false); add(e.dataTransfer.files); }}>
         <FileUp size={28} className="muted" />
