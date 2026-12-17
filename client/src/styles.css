@@ -466,7 +466,8 @@ h2 .count { background: var(--panel-2); border: 1px solid var(--line); border-ra
 .pf-opt.sq.on .pf-dot { background: var(--pri); }
 .pf-val { margin-left: 6px; color: var(--ink-3); font-weight: 500; }
 .pf-nav { display: flex; justify-content: space-between; gap: 10px; position: sticky; bottom: 0; padding: 10px 0 8px; background: linear-gradient(transparent, var(--bg) 35%); }
-.pf-nav .pf-btn { flex: 1; box-shadow: var(--shadow); }
+.pf-nav .pf-btn { flex: 1; box-shadow: var(--shadow); white-space: nowrap; }
+.pf-nav .pf-btn:not(.primary) { flex: 0 1 auto; }
 .pf-row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
 .pf-rev { border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 6px; }
 .pf-rev-head { display: flex; justify-content: space-between; align-items: center; }
