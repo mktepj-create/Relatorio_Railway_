@@ -8,6 +8,7 @@ import { audit } from '../lib/audit.js';
 import { getReport, getPatient, getTemplate, mapReport, isUuid } from '../services/repo.js';
 import { getSettings } from '../services/settings.js';
 import { buildContext, clinicalBlock, loadGoals, aiSections } from '../services/reportContext.js';
+import { loadQuestionnaires } from '../services/forms/reportInput.js';
 import { deterministicChecks, missingImportant } from '../services/reportChecks.js';
 import { buildDocx, identificationText, orderedSections, fileSafe, DEFAULT_ID_FIELDS } from '../services/documentModel.js';
 import { docxToPdf, pdfToPngs } from '../services/pdf.js';
@@ -128,6 +129,7 @@ reportsRouter.get('/:id', ah(async (req, res) => {
     patient: { id: patient.id, name: patient.name, identifier: patient.identifier, birthDate: patient.birthDate, diagnosis: patient.diagnosis, guardians: patient.guardians, consentAi: patient.consentAi },
     template: template ? { id: template.id, name: template.name, kind: template.kind, status: template.status, source_type: template.source_type, structure: template.structure, formatting: template.formatting ? { unmatched: template.formatting.unmatched } : null } : null,
     reference, versions,
+    questionnaires: (await loadQuestionnaires(req.user.id, patient.id).catch(() => [])).map((f) => ({ response_id: f.response_id, name: f.name, recipient: f.recipient, relation: f.relation, submitted_at: f.submitted_at, answered: f.items.length, total: f.total })),
   });
 }));
 

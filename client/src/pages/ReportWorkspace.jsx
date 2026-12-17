@@ -126,6 +126,7 @@ export default function ReportWorkspace() {
         <div style={{ flex: 1, minWidth: 200 }}>
           <h1>{patientName}</h1>
           <small>{rep.consolidated ? `Relatório final (${kindLabel(rep.kind)}) · ${rep.sources?.length || 0} documento(s)` : kindLabel(rep.kind)} · {fmtDate(rep.assessment_date)} · {rep.template ? `modelo: ${rep.template.name}` : 'estrutura padrão'}{rep.reference ? ` · referência: ${kindLabel(rep.reference.kind)} de ${fmtDate(rep.reference.assessment_date)}` : ''}</small>
+          {rep.questionnaires?.length > 0 && <small className="muted" style={{ display: 'block' }} title="Respostas usadas como relato (fonte de informação), não como conclusão clínica.">Questionários considerados como relato: {rep.questionnaires.map((f) => `${f.name} (${f.recipient === 'escola' ? 'escola' : f.relation || 'família'}, ${new Date(f.submitted_at).toLocaleDateString('pt-BR')})`).join(' · ')}</small>}
         </div>
         <span className={`save-ind ${saveView[0]}`} role="status">{saveView[1]}{saveView[2]}</span>
         <span className={`badge ${rep.status}`}>{STATUS_LABELS[rep.status]}</span>

@@ -6,7 +6,7 @@ import { q, one } from '../db/pool.js';
 import { seal, open, sha256 } from '../lib/crypto.js';
 import { ah, parse, badRequest, conflict, AppError, ip } from '../lib/http.js';
 import { loadVersion } from '../services/forms/library.js';
-import { prefillFor, answerable } from '../services/forms/output.js';
+import { prefillFor, prefillAnswer, answerable, generateOutput, therapistProfile } from '../services/forms/output.js';
 import { analyzeResponse } from '../services/forms/analysis.js';
 import { log } from '../lib/http.js';
 
@@ -55,11 +55,13 @@ publicFormsRouter.get('/:token', ah(async (req, res) => {
   const p = open(patient.data);
   const therapist = await one('SELECT name FROM users WHERE id=$1', [r.owner_id]);
   const forms = await loadForms(r);
-  const pre = prefillFor(p, r);
+  const pre = prefillFor(p, r, await therapistProfile(r.owner_id));
   res.json({
     child: (p.name || '').split(/\s+/)[0] || 'a criança',
     therapist: therapist?.name || '',
     message: r.message || '',
+    recipient: r.recipient || 'familia',
+    respondent: r.respondent || null,
     purpose: PURPOSE,
     consent: r.consent || null,
     expires_at: r.expires_at,
@@ -67,7 +69,7 @@ publicFormsRouter.get('/:token', ah(async (req, res) => {
     forms: forms.map(({ row, v, answers, data }) => {
       const blocks = (v.blocks || []).filter((b) => b.audience !== 'terapeuta' && b.type !== 'texto_terapeuta');
       const initial = {};
-      for (const b of blocks) if (answerable(b) && b.prefill && pre[b.prefill] && answers[b.id] == null) initial[b.id] = pre[b.prefill];
+      for (const b of blocks) if (answerable(b) && b.prefill && answers[b.id] == null) { const v = prefillAnswer(b, pre[b.prefill]); if (v != null) initial[b.id] = v; }
       return {
         id: v.id, name: v.template?.name || 'Questionário', status: row.status, submitted_at: row.submitted_at, reopenMessage: row.status === 'reaberto' ? data.reopenMessage || '' : '',
         blocks: blocks.map(publicBlock), answers: { ...initial, ...answers },
@@ -138,9 +140,9 @@ publicFormsRouter.post('/:token/forms/:vid/submit', ah(async (req, res) => {
   if (f.row.status === 'concluido') return res.json({ ok: true, already: true });
   // Dados de identificação já conhecidos (mostrados preenchidos) passam a fazer parte das respostas no envio.
   const patient = open((await one('SELECT data FROM patients WHERE id=$1', [r.patient_id])).data);
-  const pre = prefillFor(patient, r);
+  const pre = prefillFor(patient, r, await therapistProfile(r.owner_id));
   let changed = false;
-  for (const b of f.v.blocks || []) if (answerable(b) && b.prefill && pre[b.prefill] && f.answers[b.id] == null) { f.answers[b.id] = pre[b.prefill]; changed = true; }
+  for (const b of f.v.blocks || []) if (answerable(b) && b.prefill && f.answers[b.id] == null) { const v = prefillAnswer(b, pre[b.prefill]); if (v != null) { f.answers[b.id] = v; changed = true; } }
   if (changed) await q('UPDATE form_responses SET answers=$2 WHERE id=$1', [f.row.id, seal(f.answers)]);
   const missing = (f.v.blocks || []).filter((b) => answerable(b) && b.required && (f.answers[b.id] == null || f.answers[b.id] === '' || (Array.isArray(f.answers[b.id]) && !f.answers[b.id].length)));
   if (missing.length) throw badRequest(`Faltam respostas obrigatórias: ${missing.map((b) => b.number || b.text.slice(0, 40)).join(', ')}.`);
@@ -149,9 +151,25 @@ publicFormsRouter.post('/:token/forms/:vid/submit', ah(async (req, res) => {
   await q(`UPDATE form_responses SET status='concluido', submitted_at=now(), data=$2, updated_at=now() WHERE id=$1`, [f.row.id, seal(data)]);
   const left = await one(`SELECT count(*)::int n FROM form_responses WHERE request_id=$1 AND status<>'concluido'`, [r.id]);
   if (!left.n) await q(`UPDATE form_requests SET status='concluido', completed_at=now(), last_activity_at=now() WHERE id=$1`, [r.id]);
-  analyzeResponse(r.owner_id, f.row.id).catch((e) => log('error', 'form analysis', { error: e.message }));
+  processSubmitted(r.owner_id, f.row.id);
   res.json({ ok: true, allDone: !left.n });
 }));
+
+// Assim que a família envia: análise das respostas e preenchimento automático do documento original (com auditoria).
+const pending = [];
+let running = false;
+export function processSubmitted(ownerId, responseId) {
+  pending.push([ownerId, responseId]);
+  if (running) return;
+  running = true;
+  (async () => {
+    while (pending.length) {
+      const [o, id] = pending.shift();
+      try { await analyzeResponse(o, id); } catch (e) { log('error', 'form analysis', { error: e.message }); }
+      try { await generateOutput(o, id, { byUser: null }); } catch (e) { log('error', 'form auto output', { error: e.message }); }
+    }
+  })().finally(() => { running = false; if (pending.length) processSubmitted(...pending.shift()); });
+}
 
 publicFormsRouter.post('/:token/forms/:vid/clarifications/:cid', ah(async (req, res) => {
   const r = await access(req);

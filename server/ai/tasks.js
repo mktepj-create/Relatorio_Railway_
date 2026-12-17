@@ -613,7 +613,7 @@ const FORM_SCHEMA = S.obj({
     number: S.str,
     answer_type: S.en(ANSWER_TYPES),
     audience: S.en(['responsavel', 'terapeuta', 'identificacao']),
-    binding: S.obj({ kind: S.en(['radio', 'checkboxes', 'checkbox', 'text', 'date_parts', 'none']), field: S.str, fields: S.arr(S.obj({ name: S.str, role: S.str })) }),
+    binding: S.obj({ kind: S.en(['radio', 'checkboxes', 'checkbox', 'text', 'date_parts', 'text_lines', 'none']), field: S.str, fields: S.arr(S.obj({ name: S.str, role: S.str })) }),
     options: S.arr(S.obj({ value: S.str, label: S.str })),
     prefill: S.en(PREFILL),
   })),

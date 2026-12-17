@@ -1,7 +1,7 @@
 // Questionários para os responsáveis: painel de acompanhamento e Biblioteca de Avaliações e Documentos.
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ClipboardList, Upload, FileText, CheckCircle2, AlertTriangle, Loader2, Archive, ArchiveRestore, RefreshCw, Library, LayoutDashboard } from 'lucide-react';
+import { ClipboardList, Upload, FileText, CheckCircle2, AlertTriangle, Loader2, Archive, ArchiveRestore, RefreshCw, Library, LayoutDashboard, ShieldCheck, School, Users } from 'lucide-react';
 import { get, patch, upload, fmtDateTime } from '../api.js';
 import { Modal, Field, Empty, Skeleton, useToast } from '../ui.jsx';
 
@@ -72,6 +72,7 @@ function Panel({ goLibrary }) {
 function LibraryView() {
   const [list, setList] = useState(null);
   const [add, setAdd] = useState(null);
+  const [install, setInstall] = useState(false);
   const toast = useToast();
   const load = () => get('/forms/library').then(setList).catch((e) => toast(e, 'err'));
   useEffect(() => { load(); }, []); // eslint-disable-line
@@ -81,13 +82,31 @@ function LibraryView() {
     return () => clearTimeout(t);
   }, [list]); // eslint-disable-line
   if (!list) return <div className="card"><Skeleton lines={5} /></div>;
+  const official = list.filter((t) => t.official).sort((a, b) => (a.order || 0) - (b.order || 0));
+  const others = list.filter((t) => !t.official);
   const archive = async (t) => { try { await patch(`/forms/library/${t.id}`, { status: t.status === 'ativo' ? 'arquivado' : 'ativo' }); load(); } catch (e) { toast(e, 'err'); } };
   return (
     <div className="stack">
-      <div className="banner"><FileText size={18} /><span>Envie os documentos <b>preenchíveis</b> (PDF com campos ou Word com campos de formulário). A IA lê todas as perguntas, instruções, alternativas e campos, <b>sem alterar uma vírgula</b>, e liga cada pergunta ao campo do documento. Nada fica disponível para os responsáveis antes da sua conferência página a página.</span></div>
-      <div className="row between"><h2 style={{ margin: 0 }}>{list.length} documento(s)</h2><button className="btn primary" onClick={() => setAdd({})}><Upload size={17} />Adicionar documento</button></div>
-      {!list.length && <div className="card"><Empty icon={Library} title="Biblioteca vazia">Adicione os questionários e escalas que você usa com as famílias.</Empty></div>}
-      {list.map((t) => {
+      <section className="card stack tight">
+        <div className="card-head" style={{ marginBottom: 0 }}>
+          <div><h2 className="row" style={{ margin: 0 }}><ShieldCheck size={19} />Documentos oficiais</h2><small className="muted">Modelos fixos, já conferidos: escolha por criança e envie — sem conferir de novo.</small></div>
+          <button className={`btn ${official.length ? 'sm ghost' : 'primary'}`} onClick={() => setInstall(true)}><Upload size={16} />{official.length ? 'Atualizar pacote' : 'Instalar documentos oficiais'}</button>
+        </div>
+        {!official.length ? <p className="muted" style={{ margin: 0 }}>Ainda não instalados. Use o arquivo “Documentos_oficiais_TO.zip” para cadastrar de uma vez os 5 documentos (AVDs e AIVDs, Perfil Sensorial 2 Criança, Escala Labirinto, Perfil Sensorial 2 Escolar e SPM Casa).</p> : (
+          <div className="list">
+            {official.map((t) => (
+              <div key={t.id} className="list-item">
+                <div className="grow"><div className="title">{t.name} <span className="badge aprovado">Oficial</span></div>
+                  <small className="muted">{t.code} · {t.current ? `${t.current.forGuardians} perguntas` : '—'} · responde: {t.recipient === 'escola' ? 'escola (professor/a)' : 'mãe / responsável'}</small></div>
+                {t.recipient === 'escola' ? <School size={19} color="var(--ink-3)" /> : <Users size={19} color="var(--ink-3)" />}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+      <div className="banner"><FileText size={18} /><span>Outros documentos: envie os documentos <b>preenchíveis</b> (PDF com campos ou Word com campos de formulário). A IA lê todas as perguntas, instruções, alternativas e campos, <b>sem alterar uma vírgula</b>, e liga cada pergunta ao campo do documento. Nada fica disponível para os responsáveis antes da sua conferência página a página.</span></div>
+      <div className="row between"><h2 style={{ margin: 0 }}>Outros documentos{others.length ? ` (${others.length})` : ''}</h2><button className="btn" onClick={() => setAdd({})}><Upload size={17} />Adicionar documento</button></div>
+      {others.map((t) => {
         const last = t.versions[0];
         return (
           <section key={t.id} className="card stack tight" style={t.status === 'arquivado' ? { opacity: 0.65 } : null}>
@@ -119,7 +138,38 @@ function LibraryView() {
         );
       })}
       {add && <AddDoc ctx={add} onClose={() => setAdd(null)} onDone={() => { setAdd(null); load(); }} />}
+      {install && <InstallOfficial onClose={() => setInstall(false)} onDone={() => { setInstall(false); load(); }} />}
     </div>
+  );
+}
+
+function InstallOfficial({ onClose, onDone }) {
+  const [file, setFile] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [res, setRes] = useState(null);
+  const toast = useToast();
+  const send = async () => {
+    setBusy(true);
+    try { setRes(await upload('/forms/official/install', file, {})); } catch (e) { toast(e, 'err'); } finally { setBusy(false); }
+  };
+  const LBL = { instalado: 'instalado', atualizado: 'atualizado', sem_alteracao: 'já estava instalado' };
+  return (
+    <Modal title="Instalar documentos oficiais" onClose={res ? onDone : onClose} footer={res ? <button className="btn primary" onClick={onDone}>Concluir</button> : <>
+      <button className="btn ghost" onClick={onClose}>Cancelar</button>
+      <button className="btn primary" disabled={!file || busy} onClick={send}>{busy ? <><Loader2 size={16} style={{ animation: 'spin .8s linear infinite' }} />Validando e instalando…</> : 'Instalar'}</button>
+    </>}>
+      {res ? (
+        <div className="stack tight">
+          <div className="banner ok"><CheckCircle2 size={18} /><span>Pronto: os documentos já podem ser selecionados no cadastro de cada criança (aba “Questionários”).</span></div>
+          {res.documents.map((d) => <div key={d.key} className="row between"><span>{d.name}</span><span className="muted">{LBL[d.action]}</span></div>)}
+        </div>
+      ) : (
+        <div className="stack">
+          <Field label="Pacote de documentos oficiais (.zip)"><input type="file" accept=".zip,application/zip" onChange={(e) => setFile(e.target.files?.[0] || null)} /></Field>
+          <p className="muted" style={{ margin: 0, fontSize: 14 }}>Antes de instalar, o sistema confere cada documento: integridade do arquivo, texto literal das perguntas e ligação de cada resposta com o campo certo. Os modelos ficam em branco e não podem ser alterados. Instalar de novo o mesmo pacote não duplica nada.</p>
+        </div>
+      )}
+    </Modal>
   );
 }
 

@@ -198,7 +198,7 @@ export function blockFields(b) {
   const k = b.binding?.kind;
   if (k === 'radio' || k === 'text' || k === 'checkbox') return b.binding.field ? [b.binding.field] : [];
   if (k === 'checkboxes') return b.options.map((o) => o.value).filter(Boolean);
-  if (k === 'date_parts') return (b.binding.fields || []).map((f) => f.name).filter(Boolean);
+  if (k === 'date_parts' || k === 'text_lines') return (b.binding.fields || []).map((f) => f.name).filter(Boolean);
   return [];
 }
 

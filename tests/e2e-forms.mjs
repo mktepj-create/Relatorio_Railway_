@@ -270,7 +270,7 @@ await step('Correção da terapeuta fica separada da resposta original e gera no
   assert.equal(x.response.edits[S.q.q2].value, '3');
   assert.ok(x.response.history.some((h) => h.action === 'correcao'));
   const o = ok(await api('POST', `/api/forms/responses/${S.resp}/outputs`), 201);
-  assert.equal(o.seq, 2);
+  assert.equal(o.seq, S.out1.seq + 1);
   const doc = await PDFDocument.load((await api('GET', `/api/forms/outputs/${o.id}/download`, undefined, { raw: true })).buffer);
   assert.equal(doc.getForm().getRadioGroup('item_2').getSelected(), '3');
   const row = o.technical.rows.find((r) => r.block === S.q.q2);
@@ -284,7 +284,7 @@ await step('Correção da terapeuta fica separada da resposta original e gera no
 await step('Documentos organizados no prontuário da criança (sem sobrescrever)', async () => {
   const files = ok(await api('GET', `/api/patients/${S.bia.id}/files`));
   const mine = files.filter((f) => f.source === 'questionario');
-  assert.equal(mine.length, 2);
+  assert.equal(mine.length, S.out2.seq, 'uma cópia por versão gerada (inclui a automática do envio)');
   assert.ok(mine.every((f) => /Questionário de teste/.test(f.filename) && /Beatriz/.test(f.filename)));
   ok(await api('DELETE', `/api/patients/${S.bia.id}/files/${mine[0].id}`));
   const again = await api('GET', `/api/forms/outputs/${S.out2.id}/download`, undefined, { raw: true });

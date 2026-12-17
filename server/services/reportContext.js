@@ -6,6 +6,7 @@ import { getSettings } from './settings.js';
 import { ageAt, assessmentToText, kindLabel } from '../../shared/schema.js';
 import { makePseudo } from '../ai/pseudonymize.js';
 import { loadSources, consolidationBlock } from './consolidation.js';
+import { loadQuestionnaires, questionnairesBlock } from './forms/reportInput.js';
 
 export async function loadAttendances(userId, patientId, from, to) {
   const params = [patientId, userId];
@@ -50,7 +51,8 @@ export async function buildContext(userId, report) {
   const pseudo = makePseudo(patient, settings);
   const age = ageAt(patient.birthDate, report.assessment_date || new Date());
   const sources = report.consolidation ? (await loadSources(userId, report.id, { full: true })).filter((x) => x.status === 'lido') : null;
-  return { patient, settings, template, values, steps, attendances, goals, reference, pseudo, age, sources };
+  const questionnaires = await loadQuestionnaires(userId, patient.id).catch(() => []);
+  return { patient, settings, template, values, steps, attendances, goals, reference, pseudo, age, sources, questionnaires };
 }
 
 // Bloco de contexto clínico (pseudonimizado) enviado à IA.
@@ -79,6 +81,8 @@ export function clinicalBlock(ctx, report, { includeAnalysis = true, includeRefe
     lines.push('\n# Complementação da terapeuta (informações ATUAIS fornecidas pela terapeuta agora; NÃO constam dos documentos importados — nunca atribua a um documento)');
     lines.push(comp.trim() ? comp : '(a terapeuta não acrescentou complementação)');
   }
+
+  if (ctx.questionnaires?.length) lines.push(questionnairesBlock(ctx.questionnaires, pseudo));
 
   const activeGoals = goals.filter((g) => ['ativo', 'parcial', 'atingido'].includes(g.status));
   if (activeGoals.length && !steps.includes('objetivos')) {

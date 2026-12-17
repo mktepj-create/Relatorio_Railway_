@@ -16,7 +16,7 @@ export default function PatientForms({ p }) {
   useEffect(() => { load(); }, [p.id]); // eslint-disable-line
   const resend = async (r) => {
     if (!(await confirm({ title: 'Gerar novo link', message: 'Um novo link será criado e o anterior deixará de funcionar. As respostas já salvas são mantidas.', confirmLabel: 'Gerar novo link' }))) return;
-    try { const x = await post(`/forms/requests/${r.id}/resend`); setLink({ ...x, forms: r.forms.map((f) => f.name) }); load(); } catch (e) { toast(e, 'err'); }
+    try { const x = await post(`/forms/requests/${r.id}/resend`); setLink([{ ...x, id: r.id, recipient: r.recipient, forms: r.forms.map((f) => f.name) }]); load(); } catch (e) { toast(e, 'err'); }
   };
   const revoke = async (r) => {
     if (!(await confirm({ title: 'Desativar link', danger: true, message: 'Os responsáveis não conseguirão mais abrir este link. As respostas já enviadas continuam guardadas. Você pode gerar um novo link depois.', confirmLabel: 'Desativar' }))) return;
@@ -26,8 +26,8 @@ export default function PatientForms({ p }) {
     <div className="stack">
       <section className="card">
         <div className="card-head">
-          <h2 className="row"><ClipboardList size={19} />Questionários para os responsáveis</h2>
-          <button className="btn primary" onClick={() => setSel(true)}><Send size={17} />Selecionar avaliações para os responsáveis</button>
+          <h2 className="row"><ClipboardList size={19} />Questionários (família e escola)</h2>
+          <button className="btn primary" onClick={() => setSel(true)}><Send size={17} />Selecionar documentos e enviar</button>
         </div>
         {!list ? <Skeleton /> : !list.length ? <Empty icon={ClipboardList} title="Nenhum questionário enviado">Selecione quais avaliações da biblioteca esta família deve responder. Só as selecionadas aparecem para os responsáveis.</Empty> : (
           <div className="stack">
@@ -35,7 +35,7 @@ export default function PatientForms({ p }) {
               <div key={r.id} className="card flat stack tight" style={{ background: 'var(--panel-2)' }}>
                 <div className="row between">
                   <div>
-                    <b>Envio de {fmtDateTime(r.created_at)}</b> <span className={`badge ${r.status === 'concluido' ? 'aprovado' : r.status === 'revogado' || r.expired ? 'err' : 'em_revisao'}`}>{r.expired && r.status !== 'revogado' && r.status !== 'concluido' ? 'Link expirado' : REQ_STATUS[r.status]}</span>
+                    <b>{r.recipient === 'escola' ? 'Escola' : 'Família'} · envio de {fmtDateTime(r.created_at)}</b> <span className={`badge ${r.status === 'concluido' ? 'aprovado' : r.status === 'revogado' || r.expired ? 'err' : 'em_revisao'}`}>{r.expired && r.status !== 'revogado' && r.status !== 'concluido' ? 'Link expirado' : REQ_STATUS[r.status]}</span>
                     <div><small className="muted">{r.access_count ? `Aberto ${r.access_count} vez(es) · último acesso ${fmtDateTime(r.last_activity_at)}` : 'Ainda não aberto'} · válido até {fmtDateTime(r.expires_at)}{r.respondent?.name ? ` · respondendo: ${r.respondent.name}${r.respondent.relation ? ` (${r.respondent.relation})` : ''}` : ''}{r.consent ? ` · ciência LGPD em ${fmtDateTime(r.consent.at)}` : ''}</small></div>
                   </div>
                   <div className="row">
@@ -65,94 +65,120 @@ export default function PatientForms({ p }) {
         )}
       </section>
       {sel && <SelectForms p={p} onClose={() => setSel(false)} onCreated={(x) => { setSel(false); setLink(x); load(); }} />}
-      {link && <LinkModal p={p} link={link} onClose={() => setLink(null)} />}
+      {link && <LinksModal p={p} links={link} onClose={() => setLink(null)} />}
     </div>
   );
 }
 
+const RCPT = { familia: 'Mãe / responsável', escola: 'Escola' };
+
 function SelectForms({ p, onClose, onCreated }) {
   const [avail, setAvail] = useState(null);
-  const [picked, setPicked] = useState([]);
+  const [picked, setPicked] = useState({}); // version_id → destinatário
   const [step, setStep] = useState(1);
-  const [respondent, setRespondent] = useState(() => { const g = (p.guardians || [])[0]; return { name: g?.name || '', relation: g?.relation || '' }; });
+  const g0 = (p.guardians || [])[0];
+  const [who, setWho] = useState({ familia: { name: g0?.name || '', relation: g0?.relation || '' }, escola: { name: '', relation: 'Professor(a)' } });
   const [days, setDays] = useState(30);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const toast = useToast();
   useEffect(() => { get('/forms/available').then(setAvail).catch(() => setAvail([])); }, []);
-  const chosen = (avail || []).filter((a) => picked.includes(a.version_id));
+  const chosen = (avail || []).filter((a) => picked[a.version_id]);
+  const groups = ['familia', 'escola'].map((r) => ({ r, forms: chosen.filter((c) => picked[c.version_id] === r) })).filter((x) => x.forms.length);
   const total = chosen.reduce((s, a) => s + a.questions, 0);
-  const toggle = (id) => setPicked((x) => (x.includes(id) ? x.filter((y) => y !== id) : [...x, id]));
+  const toggle = (a) => setPicked((x) => { const y = { ...x }; if (y[a.version_id]) delete y[a.version_id]; else y[a.version_id] = a.recipient || 'familia'; return y; });
   const create = async () => {
     setBusy(true);
-    try { const r = await post(`/forms/patients/${p.id}/requests`, { versionIds: picked, respondent, days: Number(days) || 30, message }); onCreated({ ...r, forms: chosen.map((c) => c.name) }); } catch (e) { toast(e, 'err'); setBusy(false); }
+    const links = [];
+    try {
+      for (const gr of groups) {
+        const r = await post(`/forms/patients/${p.id}/requests`, { versionIds: gr.forms.map((f) => f.version_id), recipient: gr.r, respondent: who[gr.r], days: Number(days) || 30, message });
+        links.push({ ...r, recipient: gr.r, forms: gr.forms.map((c) => c.name) });
+      }
+      onCreated(links);
+    } catch (e) { toast(e, 'err'); setBusy(false); if (links.length) onCreated(links); }
   };
   return (
-    <Modal size="lg" title={step === 1 ? 'Selecionar avaliações para os responsáveis' : 'Revisão antes de gerar o link'} onClose={onClose} footer={step === 1 ? <>
-      <span className="muted" style={{ marginRight: 'auto' }}>{picked.length} selecionada(s) · {total} perguntas</span>
+    <Modal size="lg" title={step === 1 ? 'Selecionar documentos para esta criança' : 'Revisão antes de gerar os links'} onClose={onClose} footer={step === 1 ? <>
+      <span className="muted" style={{ marginRight: 'auto' }}>{chosen.length} selecionado(s) · {total} perguntas</span>
       <button className="btn ghost" onClick={onClose}>Cancelar</button>
-      <button className="btn primary" disabled={!picked.length} onClick={() => setStep(2)}>Revisar</button>
+      <button className="btn primary" disabled={!chosen.length} onClick={() => setStep(2)}>Revisar</button>
     </> : <>
-      <button className="btn ghost" style={{ marginRight: 'auto' }} onClick={() => setStep(1)}><ChevronLeft size={16} />Adicionar ou remover avaliações</button>
-      <button className="btn primary" disabled={busy || !picked.length} onClick={create}>{busy ? <Spinner label="Gerando…" /> : <><Send size={16} />Gerar link seguro</>}</button>
+      <button className="btn ghost" style={{ marginRight: 'auto' }} onClick={() => setStep(1)}><ChevronLeft size={16} />Alterar seleção</button>
+      <button className="btn primary" disabled={busy || !chosen.length} onClick={create}>{busy ? <Spinner label="Gerando…" /> : <><Send size={16} />{groups.length > 1 ? `Gerar ${groups.length} links` : 'Gerar link seguro'}</>}</button>
     </>}>
       {step === 1 ? (
-        !avail ? <Skeleton /> : !avail.length ? <Empty icon={ClipboardList} title="Nenhum documento aprovado na biblioteca">Adicione e confira os documentos em <Link to="/questionarios#biblioteca">Questionários › Biblioteca</Link>.</Empty> : (
+        !avail ? <Skeleton /> : !avail.length ? <Empty icon={ClipboardList} title="Nenhum documento disponível">Instale os documentos oficiais em <Link to="/questionarios#biblioteca">Questionários › Biblioteca</Link>.</Empty> : (
           <div className="stack tight">
-            <p className="muted" style={{ margin: 0 }}>Nenhuma avaliação vem marcada: escolha exatamente o que esta família deve responder.</p>
+            <p className="muted" style={{ margin: 0 }}>Marque o que esta criança precisa e escolha quem responde cada um. Mãe/responsável e escola recebem links separados, cada um só com os seus documentos.</p>
             {avail.map((a) => (
-              <label key={a.version_id} className={`fq-sel ${picked.includes(a.version_id) ? 'on' : ''}`}>
-                <input type="checkbox" checked={picked.includes(a.version_id)} onChange={() => toggle(a.version_id)} />
-                <div className="grow"><b>{a.name}</b><div><small className="muted">{a.code} · versão {a.version} · {a.questions} perguntas{a.description ? ` · ${a.description}` : ''}</small></div></div>
-              </label>
+              <div key={a.version_id} className={`fq-sel ${picked[a.version_id] ? 'on' : ''}`}>
+                <input type="checkbox" aria-label={a.name} checked={!!picked[a.version_id]} onChange={() => toggle(a)} />
+                <div className="grow" onClick={() => toggle(a)} style={{ cursor: 'pointer' }}><b>{a.name}</b>{a.official && <span className="badge aprovado" style={{ marginLeft: 6 }}>Oficial</span>}<div><small className="muted">{a.code} · {a.questions} perguntas{a.description ? ` · ${a.description}` : ''}</small></div></div>
+                {picked[a.version_id] && (
+                  <div className="seg" role="radiogroup" aria-label="Quem responde">
+                    {Object.entries(RCPT).map(([k, l]) => <button key={k} type="button" className={`btn sm ${picked[a.version_id] === k ? 'primary' : 'ghost'}`} aria-pressed={picked[a.version_id] === k} onClick={() => setPicked((x) => ({ ...x, [a.version_id]: k }))}>{l}</button>)}
+                  </div>
+                )}
+              </div>
             ))}
           </div>
         )
       ) : (
         <div className="stack">
+          <div className="card flat"><small className="muted">Criança</small><div><b>{p.name || p.identifier}</b>{p.age ? <small className="muted"> · {p.age}</small> : null}</div></div>
+          {groups.map((gr) => (
+            <div key={gr.r} className="card flat stack tight">
+              <b>{gr.r === 'escola' ? 'Link para a escola' : 'Link para a mãe / responsável'} ({gr.forms.length})</b>
+              {gr.forms.map((c) => <div key={c.version_id} className="row between"><span>{c.name}</span><span className="muted">{c.questions} perguntas</span></div>)}
+              <div className="grid2">
+                <Field label={gr.r === 'escola' ? 'Professor(a) (opcional)' : 'Quem vai responder'}><input className="input" value={who[gr.r].name} onChange={(e) => setWho({ ...who, [gr.r]: { ...who[gr.r], name: e.target.value } })} /></Field>
+                <Field label={gr.r === 'escola' ? 'Função' : 'Relação com a criança'}><input className="input" value={who[gr.r].relation} onChange={(e) => setWho({ ...who, [gr.r]: { ...who[gr.r], relation: e.target.value } })} /></Field>
+              </div>
+            </div>
+          ))}
+          <small className="muted">Itens de uso exclusivo da terapeuta (pontuações, quadros de resultado) não aparecem para quem responde. Dados já cadastrados (nome, data de nascimento, escola) aparecem preenchidos para conferência.</small>
           <div className="grid2">
-            <div className="card flat"><small className="muted">Criança</small><div><b>{p.name || p.identifier}</b></div>{p.age && <small className="muted">{p.age}</small>}</div>
-            <div className="card flat"><small className="muted">Responsáveis cadastrados</small><div>{(p.guardians || []).filter((g) => g.name).map((g, i) => <div key={i}>{g.name}{g.relation ? ` (${g.relation})` : ''}</div>)}{!(p.guardians || []).some((g) => g.name) && <span className="muted">Nenhum cadastrado</span>}</div></div>
+            <Field label="Validade dos links (dias)"><input className="input" type="number" min={1} max={120} value={days} onChange={(e) => setDays(e.target.value)} /></Field>
           </div>
-          <div className="card flat stack tight">
-            <b>Avaliações que serão enviadas ({chosen.length})</b>
-            {chosen.map((c) => <div key={c.version_id} className="row between"><span>{c.code} · {c.name}</span><span className="muted">{c.questions} perguntas · {c.steps} etapa(s)</span></div>)}
-            <div className="row between" style={{ borderTop: '1px solid var(--line)', paddingTop: 8 }}><b>Total</b><b>{total} perguntas</b></div>
-            <small className="muted">Os responsáveis verão apenas estas avaliações. Itens de uso exclusivo da terapeuta (pontuações, quadros de resultado) não aparecem para eles.</small>
-          </div>
-          <div className="grid3">
-            <Field label="Quem vai responder (nome)"><input className="input" value={respondent.name} onChange={(e) => setRespondent({ ...respondent, name: e.target.value })} /></Field>
-            <Field label="Relação com a criança"><input className="input" value={respondent.relation} onChange={(e) => setRespondent({ ...respondent, relation: e.target.value })} /></Field>
-            <Field label="Validade do link (dias)"><input className="input" type="number" min={1} max={120} value={days} onChange={(e) => setDays(e.target.value)} /></Field>
-          </div>
-          <Field label="Mensagem para a família (opcional)" hint="Aparece no início da página."><textarea className="textarea" rows={2} value={message} onChange={(e) => setMessage(e.target.value)} placeholder="Ex.: Respondam com calma; qualquer dúvida, me chamem." /></Field>
+          <Field label="Mensagem (opcional)" hint="Aparece no início da página."><textarea className="textarea" rows={2} value={message} onChange={(e) => setMessage(e.target.value)} placeholder="Ex.: Respondam com calma; qualquer dúvida, me chamem." /></Field>
         </div>
       )}
     </Modal>
   );
 }
 
-function LinkModal({ p, link, onClose }) {
+function LinksModal({ p, links, onClose }) {
+  return (
+    <Modal title={links.length > 1 ? 'Links seguros gerados' : 'Link seguro gerado'} onClose={onClose} footer={<button className="btn primary" onClick={onClose}>Concluir</button>}>
+      <div className="stack">
+        <div className="banner ok"><CheckCircle2 size={18} /><span>{links.length > 1 ? 'Um link para cada destinatário' : 'Link individual'} de {p.name || p.identifier}. <b>Os links só são exibidos agora</b> — se perder, use “Reenviar (novo link)”.</span></div>
+        {links.map((l) => <LinkBox key={l.id} p={p} link={l} />)}
+      </div>
+    </Modal>
+  );
+}
+
+function LinkBox({ p, link }) {
   const toast = useToast();
-  const g = (p.guardians || []).find((x) => x.phone || x.email) || {};
+  const school = link.recipient === 'escola';
+  const g = school ? {} : (p.guardians || []).find((x) => x.phone || x.email) || {};
   const first = (p.name || '').split(/\s+/)[0] || 'a criança';
-  const text = `Olá! Segue o link para responder ${link.forms?.length > 1 ? 'os questionários' : 'o questionário'} sobre ${first}: ${link.link}\nAs respostas são salvas automaticamente e você pode continuar depois pelo mesmo link. Válido até ${new Date(link.expires_at).toLocaleDateString('pt-BR')}.`;
+  const text = `Olá! Segue o link para responder ${link.forms?.length > 1 ? 'os questionários' : 'o questionário'} sobre ${school ? `o(a) estudante ${first}` : first}: ${link.link}\nAs respostas são salvas automaticamente e você pode continuar depois pelo mesmo link. Válido até ${new Date(link.expires_at).toLocaleDateString('pt-BR')}.`;
   const phone = String(g.phone || '').replace(/\D/g, '');
   const wa = `https://wa.me/${phone ? (phone.length <= 11 ? `55${phone}` : phone) : ''}?text=${encodeURIComponent(text)}`;
   const mail = `mailto:${encodeURIComponent(g.email || '')}?subject=${encodeURIComponent(`Questionário sobre ${first}`)}&body=${encodeURIComponent(text)}`;
   const copy = async () => { try { await navigator.clipboard.writeText(link.link); toast('Link copiado.'); } catch { toast('Não foi possível copiar automaticamente — selecione o link e copie.', 'err'); } };
   return (
-    <Modal title="Link seguro gerado" onClose={onClose} footer={<button className="btn primary" onClick={onClose}>Concluir</button>}>
-      <div className="stack">
-        <div className="banner ok"><CheckCircle2 size={18} /><span>Link individual criado para {p.name || p.identifier}. <b>Ele só é exibido agora</b> — se perder, use “Reenviar (novo link)”.</span></div>
-        <input className="input" readOnly value={link.link} onFocus={(e) => e.target.select()} style={{ fontFamily: 'monospace', fontSize: 13 }} />
-        <div className="row">
-          <button className="btn" onClick={copy}><Copy size={16} />Copiar link</button>
-          <a className="btn" href={wa} target="_blank" rel="noreferrer noopener"><MessageCircle size={16} />WhatsApp</a>
-          <a className="btn" href={mail}><Mail size={16} />E-mail</a>
-        </div>
-        <small className="muted">O link não contém dados da criança, expira em {new Date(link.expires_at).toLocaleDateString('pt-BR')} e pode ser desativado a qualquer momento.</small>
+    <div className="card flat stack tight">
+      <b>{school ? 'Escola' : 'Mãe / responsável'}: <span className="muted" style={{ fontWeight: 400 }}>{(link.forms || []).join(' · ')}</span></b>
+      <input className="input" readOnly value={link.link} onFocus={(e) => e.target.select()} style={{ fontFamily: 'monospace', fontSize: 13 }} />
+      <div className="row">
+        <button className="btn sm" onClick={copy}><Copy size={15} />Copiar link</button>
+        <a className="btn sm" href={wa} target="_blank" rel="noreferrer noopener"><MessageCircle size={15} />WhatsApp</a>
+        <a className="btn sm" href={mail}><Mail size={15} />E-mail</a>
       </div>
-    </Modal>
+      <small className="muted">Não contém dados da criança · expira em {new Date(link.expires_at).toLocaleDateString('pt-BR')} · pode ser desativado a qualquer momento.</small>
+    </div>
   );
 }

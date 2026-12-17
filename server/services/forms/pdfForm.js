@@ -1,6 +1,6 @@
 // Formulários PDF preenchíveis (AcroForm): leitura dos campos, cópia em branco, preenchimento e leitura de volta.
 // O arquivo original nunca é redesenhado: só os valores dos campos mudam.
-import { PDFDocument, PDFTextField, PDFCheckBox, PDFRadioGroup, PDFDropdown, PDFOptionList, PDFName, StandardFonts } from 'pdf-lib';
+import { PDFDocument, PDFTextField, PDFCheckBox, PDFRadioGroup, PDFDropdown, PDFOptionList, PDFName, StandardFonts, PDFRef, PDFDict, PDFArray, PDFStream } from 'pdf-lib';
 import { AppError } from '../../lib/http.js';
 
 // Nomes PDF podem vir com escapes "#c3#a3" (UTF-8): "M#c3#a3e" → "Mãe".
@@ -83,7 +83,41 @@ export async function blankPdfForm(buffer) {
   }
   const font = await doc.embedFont(StandardFonts.Helvetica);
   try { form.updateFieldAppearances(font); } catch { /* mantém aparências originais */ }
+  // Metadados XMP podem trazer dados de quem preencheu antes.
+  try { doc.catalog.delete(PDFName.of('Metadata')); } catch { /* sem metadados */ }
+  for (const k of ['Author', 'Keywords']) { try { doc.getInfoDict().delete(PDFName.of(k)); } catch { /* ok */ } }
+  removeOrphans(doc);
   return Buffer.from(await doc.save({ useObjectStreams: false }));
+}
+
+// Objetos que ficaram sem referência (ex.: aparências antigas com as respostas de outra criança) saem do arquivo.
+export function removeOrphans(doc) {
+  const ctx = doc.context;
+  const seen = new Set();
+  const stack = [];
+  const push = (o) => { if (o) stack.push(o); };
+  const ti = ctx.trailerInfo || {};
+  push(ti.Root); push(ti.Info); push(ti.Encrypt); push(ti.ID);
+  while (stack.length) {
+    const o = stack.pop();
+    if (o instanceof PDFRef) {
+      const k = `${o.objectNumber} ${o.generationNumber}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      push(ctx.lookup(o));
+    } else if (o instanceof PDFDict) {
+      for (const [, v] of o.entries()) push(v);
+    } else if (o instanceof PDFArray) {
+      for (let i = 0; i < o.size(); i++) push(o.get(i));
+    } else if (o instanceof PDFStream) {
+      push(o.dict);
+    }
+  }
+  let removed = 0;
+  for (const [ref] of ctx.enumerateIndirectObjects()) {
+    if (!seen.has(`${ref.objectNumber} ${ref.generationNumber}`)) { ctx.assign(ref, ctx.obj({})); removed++; } // esvazia sem apagar: numeração contínua e xref válida
+  }
+  return removed;
 }
 
 // Preenche campos: values = { [nomeDoCampo]: string | true | false }.

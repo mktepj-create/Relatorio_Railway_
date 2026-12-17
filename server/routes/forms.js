@@ -15,10 +15,12 @@ import {
 } from '../services/forms/library.js';
 import { generateOutput, loadResponseFull, mapResponse, mapOutput, effectiveAnswers, displayAnswer, answerable, AUDIT_LABEL, latestOutputs } from '../services/forms/output.js';
 import { analyzeResponse } from '../services/forms/analysis.js';
+import { installPack, officialTemplates, isOfficialTemplate, RECIPIENTS } from '../services/forms/official.js';
 import { ANSWER_TYPES, PREFILL } from '../ai/tasks.js';
 
 export const formsRouter = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: config.maxUploadMb * 1024 * 1024, files: 1 } });
+const OFFICIAL_LOCK = 'Este é um documento oficial fixo: a estrutura, as perguntas e os campos não podem ser alterados. Para atualizar, instale um novo pacote de documentos oficiais.';
 const LINK_DAYS = 30;
 
 const mustVersion = async (uid, id) => {
@@ -34,6 +36,19 @@ function detectType(filename, buffer) {
   if (n.endsWith('.docx') && buffer[0] === 0x50 && buffer[1] === 0x4b) return 'docx';
   throw badRequest('Envie o documento em PDF preenchível ou Word (.docx) com campos preenchíveis.');
 }
+
+// ======================= Documentos oficiais =======================
+formsRouter.get('/official', ah(async (req, res) => {
+  const ts = await officialTemplates(req.user.id);
+  res.json({ recipients: RECIPIENTS, documents: ts.sort((a, b) => (a.d.order || 0) - (b.d.order || 0)).map((t) => ({ template_id: t.id, code: t.code, name: t.d.name, recipient: t.d.recipient, key: t.d.officialKey })) });
+}));
+
+formsRouter.post('/official/install', upload.single('file'), ah(async (req, res) => {
+  if (!req.file) throw badRequest('Selecione o pacote de documentos oficiais (.zip).');
+  const out = await installPack(req.user.id, req.file.buffer);
+  await audit(req, 'forms.official_install', 'form_template', null, { documents: out.documents.map((d) => `${d.key}:${d.action}`).join(',') });
+  res.status(201).json(out);
+}));
 
 // ======================= Biblioteca =======================
 formsRouter.get('/library', ah(async (req, res) => {
@@ -63,6 +78,7 @@ formsRouter.post('/library', upload.single('file'), ah(async (req, res) => {
     if (tid) {
       const t = (await c.query('SELECT * FROM form_templates WHERE id=$1 AND owner_id=$2', [tid, req.user.id])).rows[0];
       if (!t) throw notFound('Documento');
+      if (open(t.data).official) throw conflict(OFFICIAL_LOCK);
       tname = open(t.data).name;
     } else {
       const code = await nextCode(req.user.id);
@@ -83,6 +99,7 @@ formsRouter.patch('/library/:tid', ah(async (req, res) => {
   if (!isUuid(req.params.tid)) throw notFound('Documento');
   const t = await one('SELECT * FROM form_templates WHERE id=$1 AND owner_id=$2', [req.params.tid, req.user.id]);
   if (!t) throw notFound('Documento');
+  if (open(t.data).official) throw conflict(OFFICIAL_LOCK);
   const d = { ...open(t.data), ...(b.name ? { name: b.name } : {}), ...(b.description != null ? { description: b.description } : {}) };
   await q('UPDATE form_templates SET data=$3, status=COALESCE($4,status), updated_at=now() WHERE id=$1 AND owner_id=$2', [t.id, req.user.id, seal(d), b.status || null]);
   await audit(req, 'forms.template_update', 'form_template', t.id);
@@ -130,7 +147,7 @@ const blockSchema = z.object({
   number: z.string().max(20).default(''),
   answer_type: z.enum(ANSWER_TYPES),
   audience: z.enum(['responsavel', 'terapeuta', 'identificacao']),
-  binding: z.object({ kind: z.enum(['radio', 'checkboxes', 'checkbox', 'text', 'date_parts', 'none']), field: z.string().max(300).default(''), fields: z.array(z.object({ name: z.string().max(300), role: z.string().max(20).default('') })).max(6).default([]) }),
+  binding: z.object({ kind: z.enum(['radio', 'checkboxes', 'checkbox', 'text', 'date_parts', 'text_lines', 'none']), field: z.string().max(300).default(''), fields: z.array(z.object({ name: z.string().max(300), role: z.string().max(20).default(''), chars: z.number().int().min(5).max(400).optional() })).max(12).default([]) }),
   options: z.array(z.object({ value: z.string().max(300), label: z.string().max(500) })).max(40).default([]),
   prefill: z.enum(PREFILL).default(''),
   required: z.boolean().default(false),
@@ -139,6 +156,7 @@ const blockSchema = z.object({
 
 async function editable(uid, id) {
   const v = await mustVersion(uid, id);
+  if (v.template?.official) throw conflict(OFFICIAL_LOCK);
   if (v.status !== 'conferencia') throw conflict('Só é possível alterar a estrutura durante a conferência. Versões aprovadas são imutáveis: crie uma nova versão para revisar.');
   return v;
 }
@@ -256,6 +274,7 @@ formsRouter.post('/versions/:id/reprocess', ah(async (req, res) => {
 formsRouter.post('/versions/:id/revise', ah(async (req, res) => {
   const v = await mustVersion(req.user.id, req.params.id);
   if (!['aprovado', 'substituido'].includes(v.status)) throw conflict('Só versões aprovadas podem ser revisadas.');
+  if (v.template?.official) throw conflict(OFFICIAL_LOCK);
   const data = stripVersion(v);
   data.pages = (data.pages || []).map((p) => ({ ...p, confirmed: false, confirmedAt: null }));
   data.revisedFrom = v.version;
@@ -287,8 +306,9 @@ formsRouter.get('/available', ah(async (req, res) => {
     const v = mapVersion(rest);
     const t = open(tdata);
     const qs = (v.blocks || []).filter(answerable);
-    return { version_id: v.id, template_id: v.template_id, code: r.code, name: t.name, description: t.description || '', version: v.version, questions: qs.length, steps: (v.blocks || []).filter((b) => b.type === 'secao').length || 1, source_type: v.source_type };
-  }));
+    return { version_id: v.id, template_id: v.template_id, code: r.code, name: t.name, description: t.description || '', version: v.version, questions: qs.length, steps: (v.blocks || []).filter((b) => b.type === 'secao').length || 1, source_type: v.source_type,
+      official: !!t.official, recipient: t.recipient || 'familia', order: t.order || 99 };
+  }).sort((a, b) => (b.official - a.official) || (a.order - b.order) || a.code.localeCompare(b.code)));
 }));
 
 // ======================= Envio aos responsáveis =======================
@@ -330,6 +350,7 @@ async function requestsFor(uid, { patientId = null, limit = 300 } = {}) {
 const createSchema = z.object({
   versionIds: z.array(z.string().uuid()).min(1, 'Selecione ao menos uma avaliação.').max(30),
   respondent: z.object({ name: z.string().max(160).default(''), relation: z.string().max(60).default('') }).default({}),
+  recipient: z.enum(['familia', 'escola']).default('familia'),
   days: z.number().int().min(1).max(120).default(LINK_DAYS),
   message: z.string().max(2000).default(''),
 });
@@ -343,7 +364,7 @@ formsRouter.post('/patients/:pid/requests', ah(async (req, res) => {
   const token = randomToken(32);
   const row = await tx(async (c) => {
     const r = (await c.query(`INSERT INTO form_requests(owner_id, patient_id, token_hash, expires_at, data) VALUES ($1,$2,$3, now() + ($4 || ' days')::interval, $5) RETURNING *`,
-      [req.user.id, p.id, sha256(Buffer.from(token)), String(b.days), seal({ versionIds: ids, respondent: b.respondent, message: b.message, sends: [{ at: new Date().toISOString(), kind: 'criado' }] })])).rows[0];
+      [req.user.id, p.id, sha256(Buffer.from(token)), String(b.days), seal({ versionIds: ids, recipient: b.recipient, respondent: b.respondent, message: b.message, sends: [{ at: new Date().toISOString(), kind: 'criado' }] })])).rows[0];
     for (const vid of ids) await c.query(`INSERT INTO form_responses(owner_id, request_id, version_id, data) VALUES ($1,$2,$3,$4)`, [req.user.id, r.id, vid, seal({ edits: {}, history: [] })]);
     return r;
   });

@@ -465,6 +465,17 @@ h2 .count { background: var(--panel-2); border: 1px solid var(--line); border-ra
 .pf-opt.on .pf-dot { border-color: var(--pri); background: radial-gradient(circle, var(--pri) 0 45%, var(--panel) 50%); }
 .pf-opt.sq.on .pf-dot { background: var(--pri); }
 .pf-val { margin-left: 6px; color: var(--ink-3); font-weight: 500; }
+.pf-opts.scale { display: grid; gap: 6px; grid-template-columns: repeat(3, 1fr); }
+.pf-opts.scale.n4 { grid-template-columns: repeat(2, 1fr); }
+.pf-opts.scale.n5 .pf-opt:nth-child(n+4) { grid-column: span 1; }
+.pf-opts.scale .pf-opt { min-height: 46px; padding: 6px 4px; gap: 6px; justify-content: center; text-align: center; font-size: 13.5px; line-height: 1.15; hyphens: auto; -webkit-hyphens: auto; overflow-wrap: anywhere; min-width: 0; }
+.pf-opts.scale .pf-opt > span { min-width: 0; }
+.pf-opts.scale .pf-dot { display: none; }
+.pf-opts.scale .pf-opt.on { font-weight: 600; }
+@media (min-width: 640px) { .pf-opts.scale.n4 { grid-template-columns: repeat(4, 1fr); } .pf-opts.scale.n5 { grid-template-columns: repeat(5, 1fr); } .pf-opts.scale.n6 { grid-template-columns: repeat(6, 1fr); } }
+.pf-help { display: block; font-size: 12px; color: var(--ink-3); font-weight: 500; }
+.pf-q.missing { border-color: #e08a1e; box-shadow: 0 0 0 3px color-mix(in srgb, #e08a1e 22%, transparent); }
+.pf-q { scroll-margin-top: 120px; }
 .pf-nav { display: flex; justify-content: space-between; gap: 10px; position: sticky; bottom: 0; padding: 10px 0 8px; background: linear-gradient(transparent, var(--bg) 35%); }
 .pf-nav .pf-btn { flex: 1; box-shadow: var(--shadow); white-space: nowrap; }
 .pf-nav .pf-btn:not(.primary) { flex: 0 1 auto; }
@@ -505,3 +516,5 @@ h2 .count { background: var(--panel-2); border: 1px solid var(--line); border-ra
 .badge.aud-pendente_revisao { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
 .badge.aud-erro_documento { background: var(--err-soft); color: var(--err); border-color: transparent; }
 @media (max-width: 960px) { .fq-split { grid-template-columns: 1fr; } .fq-page { position: static; max-height: 70vh; } .fq-ans { grid-template-columns: 1fr; } }
+.fq-sel .seg { display: flex; gap: 4px; flex-wrap: nowrap; justify-content: flex-end; align-self: center; flex: none; }
+@media (max-width: 640px) { .fq-sel { flex-wrap: wrap; } .fq-sel .seg { width: 100%; justify-content: flex-start; padding-left: 32px; } }

@@ -37,29 +37,71 @@ export function effectiveAnswers(resp) {
   return out;
 }
 
-export function prefillFor(patient, request) {
+const todayBR = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+const fold = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+
+// Nome e profissão da terapeuta para os campos de examinador (cadastro do perfil; na falta, o nome da conta).
+export async function therapistProfile(userId) {
+  const prof = (await getSettings(userId)).profile || {};
+  const u = await one('SELECT name FROM users WHERE id=$1', [userId]);
+  return { ...prof, name: prof.name || u?.name || '', profession: prof.profession || 'Terapeuta Ocupacional' };
+}
+
+// Dados já conhecidos que entram nos campos de identificação (a família só confere).
+export function prefillFor(patient, request, therapist = {}) {
   const g = (patient.guardians || [])[0] || {};
+  const parts = String(patient.name || '').trim().split(/\s+/).filter(Boolean);
   return {
     nome_crianca: patient.name || '',
+    primeiro_nome: parts[0] || '',
+    nome_do_meio: parts.length > 2 ? parts.slice(1, -1).join(' ') : '',
+    sobrenome: parts.length > 1 ? parts[parts.length - 1] : '',
     data_nascimento: patient.birthDate || '',
     idade: patient.birthDate ? (ageAt(patient.birthDate)?.text || '') : '',
     sexo: patient.sex || '',
     escola: patient.school || '',
-    nome_responsavel: request?.respondent?.name || g.name || '',
-    parentesco: request?.respondent?.relation || g.relation || '',
-    data_preenchimento: new Date().toISOString().slice(0, 10),
+    nome_responsavel: request?.respondent?.name || (request?.recipient === 'escola' ? '' : g.name) || '',
+    parentesco: request?.respondent?.relation || (request?.recipient === 'escola' ? '' : g.relation) || '',
+    data_preenchimento: todayBR(),
+    nome_terapeuta: therapist.name || '',
+    profissao_terapeuta: therapist.profession || '',
   };
+}
+
+// Valor do pré-preenchimento no formato da pergunta (alternativas: casa pelo rótulo, sem acento/maiúscula).
+export function prefillAnswer(b, raw) {
+  if (raw == null || raw === '') return null;
+  if (b.options?.length) {
+    const o = b.options.find((x) => fold(x.label) === fold(raw) || fold(x.value) === fold(raw));
+    return o ? o.value : null;
+  }
+  return raw;
+}
+
+// Divide um texto em linhas que cabem em cada campo (o que sobrar fica no último e a auditoria aponta).
+export function splitLines(text, fields) {
+  const words = String(text || '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+  const out = fields.map(() => '');
+  let i = 0;
+  for (const w of words) {
+    const cap = fields[i]?.chars || 90;
+    if (out[i] && (out[i].length + 1 + w.length) > cap && i < fields.length - 1) i++;
+    out[i] = out[i] ? `${out[i]} ${w}` : w;
+  }
+  return out;
 }
 
 export const answerable = (b) => b.type === 'pergunta' && b.audience !== 'terapeuta' && b.answer_type !== 'nenhum';
 
 // Valor de cada campo do documento a partir das respostas. Nada é adivinhado: se não há como posicionar, fica registrado.
-export function fieldValuesFor(version, answers) {
+export function fieldValuesFor(version, answers, prefill = null) {
   const values = {};
   const unplaced = [];
   for (const b of version.blocks || []) {
-    if (!answerable(b)) continue;
-    const v = answers[b.id];
+    // Campos da profissional que o cadastro já sabe (ex.: nome do examinador) também vão para o documento.
+    const therapistPrefill = prefill && b.type === 'pergunta' && b.audience === 'terapeuta' && b.prefill && prefill[b.prefill];
+    if (!answerable(b) && !therapistPrefill) continue;
+    const v = therapistPrefill ? prefillAnswer(b, prefill[b.prefill]) : answers[b.id];
     const k = b.binding?.kind;
     if (k === 'none' || !k) { if (!isEmpty(v)) unplaced.push({ block: b.id, reason: 'pergunta sem campo no documento original' }); continue; }
     if (k === 'radio') values[b.binding.field] = v == null ? '' : String(v);
@@ -69,6 +111,9 @@ export function fieldValuesFor(version, answers) {
       for (const o of b.options) values[o.value] = chosen.has(o.value);
     } else if (k === 'text') {
       values[b.binding.field] = b.answer_type === 'data' ? fmtDate(v) : Array.isArray(v) ? v.join(', ') : String(v ?? '');
+    } else if (k === 'text_lines') {
+      const lines = splitLines(Array.isArray(v) ? v.join(', ') : v, b.binding.fields || []);
+      (b.binding.fields || []).forEach((f, i) => { values[f.name] = lines[i] || ''; });
     } else if (k === 'date_parts') {
       const m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
       for (const f of b.binding.fields || []) {
@@ -88,6 +133,7 @@ function answerFromFile(b, fileValues) {
   if (k === 'checkboxes') return b.options.filter((o) => fileValues[o.value] === true).map((o) => o.value);
   if (k === 'text') return fileValues[b.binding.field] ?? null;
   if (k === 'date_parts') return (b.binding.fields || []).map((f) => fileValues[f.name] || '').join('/');
+  if (k === 'text_lines') return (b.binding.fields || []).map((f) => fileValues[f.name] || '').filter(Boolean).join(' ');
   return undefined;
 }
 
@@ -167,7 +213,17 @@ export async function loadResponseFull(userId, responseId) {
   return { ...mapResponse(rest), request: open(rqdata) };
 }
 
-export async function generateOutput(userId, responseId, { byUser = null } = {}) {
+// Uma geração por vez para cada resposta (a automática, ao enviar, e a pedida pela terapeuta não se atropelam).
+const running = new Map();
+export function generateOutput(userId, responseId, opts = {}) {
+  const prev = running.get(responseId) || Promise.resolve();
+  const next = prev.catch(() => {}).then(() => generateOutputNow(userId, responseId, opts));
+  running.set(responseId, next);
+  next.finally(() => { if (running.get(responseId) === next) running.delete(responseId); }).catch(() => {});
+  return next;
+}
+
+async function generateOutputNow(userId, responseId, { byUser = null } = {}) {
   const resp = await loadResponseFull(userId, responseId);
   if (!resp) throw new AppError(404, 'Resposta não encontrada.');
   const version = await loadVersion(userId, resp.version_id);
@@ -175,7 +231,8 @@ export async function generateOutput(userId, responseId, { byUser = null } = {})
   const patient = await getPatient(userId, resp.patient_id);
   const blank = await getFile(userId, version.blank_file_id);
   const answers = effectiveAnswers(resp);
-  const { values, unplaced } = fieldValuesFor(version, answers);
+  const prefill = prefillFor(patient, resp.request, await therapistProfile(userId));
+  const { values, unplaced } = fieldValuesFor(version, answers, prefill);
 
   const technical = { checks: [], problems: [], rows: [] };
   const check = (name, ok, detail = '') => technical.checks.push({ name, ok, detail });
