@@ -114,3 +114,11 @@ export const fmtDate = (d) => {
 };
 export const fmtDateTime = (d) => (d ? new Date(d).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '');
 export const todayISO = () => new Date().toLocaleDateString('sv-SE');
+
+// Envio de vários arquivos de uma vez (campo "files").
+export function uploadMany(path, files, fields = {}) {
+  const fd = new FormData();
+  for (const [k, v] of Object.entries(fields)) if (v != null && v !== '') fd.append(k, v);
+  for (const f of files) fd.append('files', f);
+  return api(path, { method: 'POST', form: fd });
+}

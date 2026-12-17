@@ -95,6 +95,10 @@ export async function computeItems(userId, settings) {
       items.push({ key: `objetivo:${g.id}:${d.target_date}`, kind: 'objetivo_vencido', severity: 'baixa', patient_id: g.patient_id, title: `Objetivo de ${name(g.patient_id)} passou da data-alvo`, detail: d.text.slice(0, 140), action: { type: 'navigate', to: `/pacientes/${g.patient_id}#plano` } });
     }
   }
+  const imp = (await q(`SELECT count(*)::int n, min(created_at) first FROM imports WHERE owner_id=$1 AND status='revisao'`, [userId])).rows[0];
+  if (imp?.n) {
+    items.push({ key: `importacoes:${imp.n}:${spDate(new Date(imp.first))}`, kind: 'importacao_revisao', severity: 'media', title: `${imp.n} avaliação(ões) importada(s) aguardando sua revisão`, detail: 'Confira os dados identificados antes de salvar no prontuário.', action: { type: 'navigate', to: '/importar' } });
+  }
   return items.sort((a, b) => SEV[a.severity] - SEV[b.severity]);
 }
 

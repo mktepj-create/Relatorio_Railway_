@@ -79,6 +79,37 @@ export const mockProvider = {
       const orig = (text.match(/<texto_original>\n([\s\S]*?)\n<\/texto_original>/) || [])[1] || '';
       return { text: `Versão técnica: ${orig.trim() || 'texto da seção'}`, notes: ['Confirmar frequência.'] };
     }
+    if (task === 'import.analyze') {
+      const doc = (text.match(/<documento>\n([\s\S]*?)\n<\/documento>/) || [])[1] || '';
+      const lines = doc.split('\n').map((l) => { const m = l.match(/^L(\d+): ?(.*)$/); return m ? { n: Number(m[1]), t: m[2] } : null; }).filter(Boolean);
+      const heads = lines.filter((l) => /^\d+\.\s+\p{Lu}/u.test(l.t) && l.t === l.t.toUpperCase());
+      const last = lines.length ? lines[lines.length - 1].n : 1;
+      const tplIdx = /\[0\]/.test(text) ? 0 : -1;
+      const sections = heads.map((h, i) => ({
+        title: h.t, heading_line: h.n, start_line: h.n + 1, end_line: heads[i + 1] ? heads[i + 1].n - 1 : last,
+        type: /IDENTIFICA/.test(h.t) ? 'identificacao' : /OBJETIV/.test(h.t) ? 'objetivos' : 'texto',
+        template_section_key: tplIdx === 0 ? (text.match(new RegExp(`([a-z0-9_]+)="${h.t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`)) || [])[1] || '' : '', confidence: 'alta',
+      }));
+      const dl = lines.find((l) => /data da (re)?avalia/i.test(l.t));
+      const dm = dl && dl.t.match(/(\d{2})\/(\d{2})\/(\d{4})/);
+      const motivoHead = heads.find((h) => /MOTIVO/.test(h.t));
+      const motivo = motivoHead && lines.find((l) => l.n === motivoHead.n + 1);
+      return {
+        is_assessment_document: true, kind_guess: /REAVALIA/.test(doc) ? 'reavaliacao' : 'avaliacao_inicial', kind_confidence: 'alta', kind_rationale: 'Título do documento.',
+        template_index: tplIdx, template_confidence: 'média', template_rationale: 'Seções semelhantes.',
+        document_title: (lines.find((l) => /RELAT/.test(l.t)) || {}).t || '',
+        assessment_date: dm ? `${dm[3]}-${dm[2]}-${dm[1]}` : '', assessment_date_line: dl ? dl.n : 0, assessment_date_confidence: 'alta',
+        sections,
+        fields: [
+          ...(motivo ? [{ field_key: 'contexto.encaminhamento', start_line: motivo.n, end_line: motivo.n, excerpt: motivo.t, kind: 'literal', option: '' }] : []),
+          { field_key: 'contexto.queixa', start_line: 1, end_line: 1, excerpt: 'Texto que não existe no documento', kind: 'literal', option: '' },
+        ],
+        instruments: [], unrecognized: [], warnings: [], summary: 'Avaliação de terapia ocupacional com foco sensorial.',
+      };
+    }
+    if (task === 'import.transcribe') {
+      return { lines: ['RELATÓRIO DE AVALIAÇÃO', 'Nome: Teste Transcrito', 'Data da avaliação: 01/02/2024', '1. CONCLUSÃO', 'Texto transcrito da imagem.'], illegible: [], notes: '' };
+    }
     throw new Error(`mock: tarefa desconhecida ${task}`);
   },
   async stream({ task, messages, onText }) {

@@ -7,8 +7,7 @@ export function detectType(filename, mime) {
   const f = (filename || '').toLowerCase();
   if (f.endsWith('.docx') || mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') return 'docx';
   if (f.endsWith('.pdf') || mime === 'application/pdf') return 'pdf';
-  if (f.endsWith('.doc')) throw new AppError(400, 'Arquivos .doc (Word antigo) não são suportados. Abra no Word e salve como .docx.');
-  throw new AppError(400, 'Envie o modelo em PDF ou Word (.docx).');
+  throw new AppError(400, 'Envie o modelo em PDF ou Word (.docx, .doc), ODT ou RTF.');
 }
 
 // ---------------- DOCX ----------------

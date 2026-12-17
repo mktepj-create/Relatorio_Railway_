@@ -21,7 +21,7 @@ const bigUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 
 systemRouter.get('/dashboard', ah(async (req, res) => {
   const uid = req.user.id;
   const settings = await getSettings(uid);
-  const [patients, reports, recent, upcoming, docs, sessions] = await Promise.all([
+  const [patients, reports, recent, upcoming, docs, sessions, imports] = await Promise.all([
     q("SELECT id, data, next_reassessment, status FROM patients WHERE owner_id=$1 AND status='ativo'", [uid]),
     q('SELECT status, count(*)::int n FROM reports WHERE owner_id=$1 GROUP BY status', [uid]),
     q(`SELECT r.id, r.kind, r.status, r.assessment_date, r.updated_at, r.data, p.data pdata, r.patient_id FROM reports r JOIN patients p ON p.id=r.patient_id AND p.owner_id=r.owner_id
@@ -31,6 +31,7 @@ systemRouter.get('/dashboard', ah(async (req, res) => {
     q(`SELECT a.action, a.at, a.entity_id, a.meta, r.kind, r.patient_id, p.data pdata FROM audit_log a JOIN reports r ON r.id=a.entity_id AND r.owner_id=a.user_id JOIN patients p ON p.id=r.patient_id AND p.owner_id=r.owner_id
        WHERE a.user_id=$1 AND a.action IN ('report.export','report.approve') ORDER BY a.at DESC LIMIT 10`, [uid]),
     q(`SELECT count(*)::int n FROM attendances WHERE owner_id=$1 AND session_date >= (current_date - 30)`, [uid]),
+    q(`SELECT count(*)::int n FROM imports WHERE owner_id=$1 AND status='revisao'`, [uid]),
   ]);
   const byStatus = Object.fromEntries(reports.rows.map((r) => [r.status, r.n]));
   const pname = (d) => { const p = open(d); return p.name || p.identifier; };
@@ -43,7 +44,7 @@ systemRouter.get('/dashboard', ah(async (req, res) => {
     return due ? { patient_id: r.id, name: pname(r.data), due, source, overdue: new Date(`${due}T23:59:59`) < today } : null;
   }).filter(Boolean).filter((x) => (new Date(`${x.due}T12:00:00`) - today) / 86400000 <= 90).sort((a, b) => a.due.localeCompare(b.due));
   res.json({
-    counts: { patients: patients.rows.length, rascunho: byStatus.rascunho || 0, em_revisao: byStatus.em_revisao || 0, aprovado: byStatus.aprovado || 0, sessions30: sessions.rows[0].n },
+    counts: { patients: patients.rows.length, rascunho: byStatus.rascunho || 0, em_revisao: byStatus.em_revisao || 0, aprovado: byStatus.aprovado || 0, sessions30: sessions.rows[0].n, imports_review: imports.rows[0].n },
     recent: recent.rows.map((r) => ({ id: r.id, kind: r.kind, status: r.status, assessment_date: r.assessment_date, updated_at: r.updated_at, title: open(r.data).title, patient_id: r.patient_id, patient_name: pname(r.pdata) })),
     upcoming: up,
     documents: docs.rows.map((d) => ({ action: d.action, at: d.at, report_id: d.entity_id, kind: kindLabel(d.kind), format: d.meta?.format, patient_id: d.patient_id, patient_name: pname(d.pdata) })),
@@ -135,6 +136,7 @@ const TABLES = [
   { name: 'attendances', enc: ['data'] },
   { name: 'goals', enc: ['data'] },
   { name: 'comparisons', enc: ['data'] },
+  { name: 'imports', enc: ['data'] },
 ];
 
 const backupLimiter = rateLimit({ windowMs: 60 * 60000, limit: 10, message: { error: 'Muitas operações de backup. Aguarde um pouco.' } });

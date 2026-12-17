@@ -16,6 +16,9 @@ import { reportsRouter } from './routes/reports.js';
 import { clinicalRouter } from './routes/clinical.js';
 import { systemRouter } from './routes/system.js';
 import { assistantRouter } from './routes/assistant.js';
+import { importsRouter } from './routes/imports.js';
+import { recoverStaleImports } from './services/importer.js';
+import { ocrAvailable } from './services/ocr.js';
 import { pdfEngineAvailable } from './services/pdf.js';
 import { aiInfo } from './ai/provider.js';
 
@@ -50,7 +53,7 @@ app.use(cookieParser());
 app.get('/api/health', async (_req, res) => {
   let db = false;
   try { await pool.query('SELECT 1'); db = true; } catch { db = false; }
-  res.status(db ? 200 : 503).json({ ok: db, db, ai: aiInfo().configured, pdf: await pdfCheck() });
+  res.status(db ? 200 : 503).json({ ok: db, db, ai: aiInfo().configured, pdf: await pdfCheck(), ocr: await ocrAvailable() });
 });
 
 let pdfOk = null;
@@ -64,6 +67,7 @@ app.use('/api/files', requireAuth, filesRouter);
 app.use('/api/templates', requireAuth, templatesRouter);
 app.use('/api/reports', requireAuth, reportsRouter);
 app.use('/api/assistant', requireAuth, assistantRouter);
+app.use('/api/imports', requireAuth, importsRouter);
 app.use('/api', requireAuth, clinicalRouter);
 app.use('/api/system', (req, res, next) => (req.path === '/client-errors' ? next() : requireAuth(req, res, next)), systemRouter);
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Rota não encontrada.' }));
@@ -80,6 +84,7 @@ app.use(errorHandler);
 async function start() {
   await migrate();
   await recoverStaleTemplates();
+  await recoverStaleImports();
   // Limpeza periódica de sessões expiradas.
   setInterval(() => pool.query('DELETE FROM auth_sessions WHERE expires_at < now()').catch(() => {}), 3600000).unref();
   const server = app.listen(config.port, () => log('info', 'server started', { port: config.port, ai: aiInfo() }));

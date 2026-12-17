@@ -1,4 +1,5 @@
 import express from 'express';
+import { weakPasswordReason } from '../lib/passwordStrength.js';
 import bcrypt from 'bcryptjs';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
@@ -32,7 +33,7 @@ async function createSession(req, res, user) {
   res.cookie(COOKIE, token, cookieOpts());
 }
 
-export const publicUser = (u) => ({ id: u.id, email: u.email, name: u.name, role: u.role });
+export const publicUser = (u) => ({ id: u.id, email: u.email, name: u.name, role: u.role, passwordWeak: !!u.password_weak });
 
 // Middleware: carrega o usuário a partir do cookie; expira sessões ociosas.
 export const loadUser = ah(async (req, _res, next) => {
@@ -49,7 +50,7 @@ export const loadUser = ah(async (req, _res, next) => {
     return next();
   }
   if (idleMs > 60000) q('UPDATE auth_sessions SET last_seen_at=now() WHERE id=$1', [row.sid]).catch(() => {});
-  req.user = { id: row.id, email: row.email, name: row.name, role: row.role };
+  req.user = { id: row.id, email: row.email, name: row.name, role: row.role, password_weak: row.password_weak };
   req.sessionId = row.sid;
   next();
 });
@@ -70,6 +71,7 @@ const loginLimiter = rateLimit({ windowMs: 15 * 60000, limit: 20, standardHeader
   message: { error: 'Muitas tentativas. Aguarde alguns minutos e tente novamente.' } });
 
 const passwordSchema = z.string().min(10, 'A senha deve ter pelo menos 10 caracteres').max(200);
+const assertStrong = (pw, who) => { const r = weakPasswordReason(pw, who); if (r) throw new AppError(400, r); };
 
 export const authRouter = express.Router();
 
@@ -88,6 +90,7 @@ authRouter.post('/setup', loginLimiter, ah(async (req, res) => {
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) throw new AppError(403, 'Código de configuração incorreto.');
   const { n } = await one('SELECT count(*)::int n FROM users');
   if (n > 0) throw new AppError(409, 'A plataforma já foi configurada. Entre com sua conta.');
+  assertStrong(body.password, { email: body.email, name: body.name });
   const hash = await bcrypt.hash(body.password, 12);
   const user = await one('INSERT INTO users(email, name, password_hash, role) VALUES ($1,$2,$3,$4) RETURNING *', [body.email, body.name, hash, 'admin']);
   await saveSettings(user.id, defaultSettings(user.name));
@@ -115,7 +118,9 @@ authRouter.post('/login', loginLimiter, ah(async (req, res) => {
       fails >= MAX_FAILS ? new Date(Date.now() + LOCK_MINUTES * 60000) : null]);
     return fail();
   }
-  await q('UPDATE users SET failed_attempts=0, locked_until=NULL, last_login_at=now() WHERE id=$1', [user.id]);
+  const weak = !!weakPasswordReason(body.password, { email: user.email, name: user.name });
+  await q('UPDATE users SET failed_attempts=0, locked_until=NULL, last_login_at=now(), password_weak=$2 WHERE id=$1', [user.id, weak]);
+  user.password_weak = weak;
   req.user = user;
   await audit(req, 'auth.login', 'user', user.id);
   await createSession(req, res, user);
@@ -133,7 +138,9 @@ authRouter.post('/password', requireAuth, ah(async (req, res) => {
   const body = parse(z.object({ current: z.string().min(1), next: passwordSchema }), req.body);
   const user = await one('SELECT * FROM users WHERE id=$1', [req.user.id]);
   if (!(await bcrypt.compare(body.current, user.password_hash))) throw new AppError(400, 'Senha atual incorreta.');
-  await q('UPDATE users SET password_hash=$2, updated_at=now() WHERE id=$1', [user.id, await bcrypt.hash(body.next, 12)]);
+  assertStrong(body.next, { email: user.email, name: user.name });
+  if (body.next === body.current) throw new AppError(400, 'A nova senha deve ser diferente da atual.');
+  await q('UPDATE users SET password_hash=$2, password_weak=false, updated_at=now() WHERE id=$1', [user.id, await bcrypt.hash(body.next, 12)]);
   // Encerra as demais sessões por segurança.
   await q('DELETE FROM auth_sessions WHERE user_id=$1 AND id<>$2', [user.id, req.sessionId]);
   await audit(req, 'auth.password_changed', 'user', user.id);

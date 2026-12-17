@@ -1,17 +1,19 @@
-import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, lazy, Suspense, useContext, useEffect, useRef, useState } from 'react';
 import { Routes, Route, NavLink, useNavigate, useLocation, Link, Navigate } from 'react-router-dom';
-import { LayoutDashboard, Users, FileText, LayoutTemplate, Settings as Cog, LogOut, Menu, Search, X, Sparkles } from 'lucide-react';
+import { LayoutDashboard, Users, FileText, LayoutTemplate, Settings as Cog, LogOut, Menu, Search, X, Sparkles, FileUp } from 'lucide-react';
 import { get, post, onUnauthorized } from './api.js';
 import { Spinner } from './ui.jsx';
 import Login from './pages/Login.jsx';
 import Dashboard from './pages/Dashboard.jsx';
-import Patients from './pages/Patients.jsx';
-import Patient from './pages/Patient.jsx';
-import Reports from './pages/Reports.jsx';
-import ReportWorkspace from './pages/ReportWorkspace.jsx';
-import Templates from './pages/Templates.jsx';
-import Settings from './pages/Settings.jsx';
-import AssistantPage from './pages/Assistant.jsx';
+// Páginas carregadas sob demanda: o primeiro carregamento fica mais leve, principalmente no celular.
+const Patients = lazy(() => import('./pages/Patients.jsx'));
+const Patient = lazy(() => import('./pages/Patient.jsx'));
+const Reports = lazy(() => import('./pages/Reports.jsx'));
+const ReportWorkspace = lazy(() => import('./pages/ReportWorkspace.jsx'));
+const Templates = lazy(() => import('./pages/Templates.jsx'));
+const Settings = lazy(() => import('./pages/Settings.jsx'));
+const AssistantPage = lazy(() => import('./pages/Assistant.jsx'));
+const Imports = lazy(() => import('./pages/Imports.jsx'));
 import { AssistantProvider, useAssistant } from './assistant/AssistantContext.jsx';
 import AssistantDrawer, { AssistantButton } from './assistant/AssistantDrawer.jsx';
 import { NotificationBell, BriefingBar } from './assistant/AssistantPanel.jsx';
@@ -22,7 +24,7 @@ export const useAuth = () => useContext(AuthCtx);
 export default function App() {
   const [state, setState] = useState({ loading: true, user: null, needsSetup: false, setupEnabled: false });
   const refresh = () => get('/auth/status').then((s) => setState({ loading: false, ...s })).catch(() => setState((x) => ({ ...x, loading: false })));
-  useEffect(() => { refresh(); return onUnauthorized(() => setState((x) => ({ ...x, user: null }))); }, []);
+  useEffect(() => { refresh(); window.addEventListener('to:auth-refresh', refresh); const off = onUnauthorized(() => setState((x) => ({ ...x, user: null }))); return () => { off(); window.removeEventListener('to:auth-refresh', refresh); }; }, []); // eslint-disable-line
   if (state.loading) return <div className="content"><Spinner label="Carregando…" /></div>;
   if (!state.user) return <Login status={state} onDone={(user) => setState((x) => ({ ...x, user, needsSetup: false }))} />;
   return (
@@ -37,10 +39,10 @@ function Shell() {
   const { user, logout } = useAuth();
   const loc = useLocation();
   useEffect(() => setOpen(false), [loc.pathname]);
-  const wide = loc.pathname.startsWith('/relatorios/') || loc.pathname === '/assistente';
+  const wide = loc.pathname.startsWith('/relatorios/') || loc.pathname === '/assistente' || loc.pathname.startsWith('/importar/');
   const as = useAssistant();
   const nav = [
-    ['/', 'Painel', LayoutDashboard], ['/assistente', as.name, Sparkles], ['/pacientes', 'Crianças', Users], ['/relatorios', 'Relatórios', FileText],
+    ['/', 'Painel', LayoutDashboard], ['/assistente', as.name, Sparkles], ['/pacientes', 'Crianças', Users], ['/relatorios', 'Relatórios', FileText], ['/importar', 'Importar avaliações', FileUp],
     ['/modelos', 'Modelos de relatório', LayoutTemplate], ['/configuracoes', 'Configurações', Cog],
   ];
   return (
@@ -64,7 +66,9 @@ function Shell() {
           <AssistantButton />
         </header>
         <BriefingBar />
+        {user.passwordWeak && <WeakPasswordBar />}
         <main className={`content ${wide ? 'wide' : ''}`}>
+          <Suspense fallback={<Spinner label="Carregando…" />}>
           <Routes>
             <Route path="/" element={<Dashboard />} />
             <Route path="/pacientes" element={<Patients />} />
@@ -75,11 +79,27 @@ function Shell() {
             <Route path="/modelos/:id" element={<Templates />} />
             <Route path="/configuracoes" element={<Settings />} />
             <Route path="/assistente" element={<AssistantPage />} />
+            <Route path="/importar" element={<Imports />} />
+            <Route path="/importar/:id" element={<Imports />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
+          </Suspense>
         </main>
       </div>
       <AssistantDrawer />
+    </div>
+  );
+}
+
+// Aviso de senha fraca (a senha atual é fácil de adivinhar).
+function WeakPasswordBar() {
+  const [hide, setHide] = useState(false);
+  if (hide) return null;
+  return (
+    <div className="banner warn" style={{ margin: '12px 24px 0', alignItems: 'center' }} role="alert">
+      <span style={{ flex: 1 }}><b>Sua senha é fácil de adivinhar.</b> Como a plataforma guarda dados de saúde de crianças, troque por uma senha forte (frase longa ou combinação de letras, números e símbolos).</span>
+      <Link className="btn sm" to="/configuracoes#seguranca">Trocar senha</Link>
+      <button className="icon-btn sm" onClick={() => setHide(true)} aria-label="Fechar aviso"><X size={16} /></button>
     </div>
   );
 }

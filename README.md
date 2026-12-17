@@ -14,7 +14,8 @@ finalizado sem aprovação dela.
 
 | Área | Recursos |
 |---|---|
-| **Modelos** | Envio de relatórios-modelo em Word (.docx) ou PDF; a IA identifica seções, ordem, campos obrigatórios, profundidade e padrão de escrita. Estrutura editável. Um modelo padrão por tipo (avaliação inicial, reavaliação, evolução, outro). |
+| **Importação de avaliações já realizadas** | Envio em lote (PDF, Word .docx/.doc, ODT, RTF, TXT, fotos e digitalizações). Leitura no servidor (OCR local em português para imagens e PDFs escaneados). Identificação automática da criança (nome e nascimento, comparados com os cadastros), da data, do tipo de documento e do modelo. A IA só indica onde começa e termina cada seção: o texto é **copiado do original**, sem reescrita. Prévia lado a lado com o documento, pontos a conferir destacados, edição antes de salvar, prevenção de duplicidade (mesmo arquivo, mesmo texto em outro formato, conteúdo semelhante, mesma data) e original anexado ao prontuário. A avaliação importada vira referência para reavaliações e comparações. |
+| **Modelos** | Envio de relatórios-modelo em Word (.docx/.doc/.odt/.rtf) ou PDF (inclusive escaneado); a IA identifica seções, ordem, campos obrigatórios, profundidade e padrão de escrita. Estrutura editável. Um modelo padrão por tipo (avaliação inicial, reavaliação, evolução, outro). |
 | **Crianças** | Prontuário individual: cadastro, idade automática, responsáveis, diagnóstico informado, consentimento para IA, documentos anexados, linha do tempo, arquivamento e exclusão definitiva. |
 | **Preenchimento** | Etapas (contexto, 9 sistemas sensoriais, motor e práxis, participação ocupacional, instrumentos, observações, período, objetivos, evolução) com seleções rápidas, escalas, texto livre e **fonte de cada informação** (observação direta, relato familiar, escola, instrumento). Salvamento automático e recuperação de rascunho. |
 | **Conversa com a IA** | A terapeuta descreve em linguagem livre; a IA identifica domínios, propõe onde registrar e pergunta o que falta. **Nada é gravado sem a terapeuta aplicar.** |
@@ -70,7 +71,7 @@ No mesmo projeto: **New › Database › PostgreSQL**.
 | `SETUP_CODE` | um código qualquer (ex.: `TO-2026-inicio`) — pedido só na primeira tela |
 | `NODE_ENV` | `production` |
 
-Opcionais: veja `.env.example` (modelos de IA, tempo de sessão, SSL do banco, tamanho de upload).
+Opcionais: veja `.env.example` (incluído no projeto) (modelos de IA, tempo de sessão, SSL do banco, tamanho de upload).
 
 Voz no servidor (opcional): `OPENAI_API_KEY` habilita transcrição e voz pela OpenAI; `ELEVENLABS_API_KEY` + `ELEVENLABS_VOICE_ID` usam uma voz da ElevenLabs para a fala. Sem essas chaves, tudo funciona com o reconhecimento e as vozes do navegador. O microfone exige HTTPS (o domínio da Railway já é HTTPS).
 
@@ -82,7 +83,7 @@ Voz no servidor (opcional): `OPENAI_API_KEY` habilita transcrição e voz pela O
 As tabelas do banco são criadas automaticamente na primeira inicialização.
 
 ### 2.6 Checagem rápida
-`https://SEU-DOMINIO/api/health` deve responder `{"ok":true,"db":true,"ai":true,"pdf":true}`.
+`https://SEU-DOMINIO/api/health` deve responder `{"ok":true,"db":true,"ai":true,"pdf":true,"ocr":true}`.
 Em *Configurações › IA e privacidade* use **Testar conexão**.
 
 ---
@@ -101,6 +102,8 @@ Atalho: tecle `/` em qualquer tela para buscar uma criança.
 ## 4. Segurança, privacidade e LGPD
 
 **O que fica criptografado no banco (AES-256-GCM, chave `ENCRYPTION_KEY`)**: cadastro das crianças, respostas da avaliação, textos dos relatórios e versões, conversas com a IA, atendimentos, objetivos, comparações, modelos e todos os arquivos enviados. Em texto aberto ficam apenas datas, status e tipos (para filtros e painel).
+
+**Importação de avaliações**: o arquivo é lido no próprio servidor (texto do Word/PDF ou OCR local para imagens). Antes de qualquer envio à IA, o nome da criança, dos responsáveis e a data de nascimento encontrados no documento (e os da criança cadastrada correspondente) são trocados por marcadores. A IA recebe o texto pseudonimizado e devolve apenas a estrutura (tipo, data, modelo, faixas de linhas das seções); o conteúdo salvo é recortado do original. Exceção opcional: a "Leitura avançada pela IA", marcada pela terapeuta em cada envio, manda a imagem original (com nomes) para transcrição quando a leitura local sai fraca. Com a IA desligada, a importação funciona por regras locais.
 
 **O que é enviado à IA (Anthropic)**
 - Nunca: nome da criança (substituído por `[CRIANÇA]`), data de nascimento (só a idade), seção de identificação.
@@ -133,7 +136,7 @@ npm run dev:client   # interface em :5173 com proxy para a API
 ```bash
 TEST_DATABASE_URL=postgres://postgres@localhost:5432/to_test ./tests/run.sh
 ```
-55 verificações (35 da plataforma + 20 da assistente) cobrindo login, CSRF, cadastro, criptografia em repouso, modelos Word/PDF, salvamento automático, conversa com a IA, análise, geração, edição com controle de concorrência, versões, revisão, aprovação, exportação Word/PDF fiel ao modelo, prévia, atendimentos, objetivos, reavaliação, comparação, linha do tempo, painel, isolamento entre contas, backup e restauração, auditoria e **ausência de nomes e datas de nascimento nas chamadas à IA**. Na assistente: navegação por nome sem enviar nomes à IA, nome ambíguo, resumo do dia, registro pendente confirmado por "sim" e cancelado por "não", confirmação por clique com dados corrigidos, memória explícita aplicada à geração, recusa de dados de crianças na memória, versões e restauração de memória, comando escondido em documento, exportação do relatório aberto, evolução com datas, aprendizado a partir de edições, tarefas e lembretes recorrentes, notificações, voz sem chave, feedback e isolamento entre contas. O banco de teste é apagado a cada execução. Os testes usam um provedor de IA determinístico (`AI_PROVIDER=mock`), que o servidor recusa em produção.
+70 verificações (35 da plataforma + 20 da assistente + 15 da importação). Na importação: Word, PDF, imagem por OCR e .doc; identificação da criança, data, tipo e modelo; texto salvo idêntico ao original; trechos não conferidos ficam desmarcados; nenhum nome ou nascimento enviado à IA; criança nova só cadastrada após revisão; duplicidade por arquivo, por texto em outro formato e por conteúdo; lote com arquivo repetido; IA desligada; isolamento entre contas; senha fraca. A suíte de 55 verificações anterior continua cobrindo cobrindo login, CSRF, cadastro, criptografia em repouso, modelos Word/PDF, salvamento automático, conversa com a IA, análise, geração, edição com controle de concorrência, versões, revisão, aprovação, exportação Word/PDF fiel ao modelo, prévia, atendimentos, objetivos, reavaliação, comparação, linha do tempo, painel, isolamento entre contas, backup e restauração, auditoria e **ausência de nomes e datas de nascimento nas chamadas à IA**. Na assistente: navegação por nome sem enviar nomes à IA, nome ambíguo, resumo do dia, registro pendente confirmado por "sim" e cancelado por "não", confirmação por clique com dados corrigidos, memória explícita aplicada à geração, recusa de dados de crianças na memória, versões e restauração de memória, comando escondido em documento, exportação do relatório aberto, evolução com datas, aprendizado a partir de edições, tarefas e lembretes recorrentes, notificações, voz sem chave, feedback e isolamento entre contas. O banco de teste é apagado a cada execução. Os testes usam um provedor de IA determinístico (`AI_PROVIDER=mock`), que o servidor recusa em produção.
 
 ---
 
@@ -144,8 +147,9 @@ server/
   config.js             variáveis de ambiente
   db/                   pool Postgres e migrações SQL versionadas
   lib/                  criptografia, auditoria, erros HTTP
-  routes/               auth, patients, templates, reports, clinical, system
-  services/             leitura de modelos (docx/pdf), montagem do Word, PDF/prévia, verificações
+  routes/               auth, patients, templates, reports, clinical, system, imports
+  services/             leitura de modelos (docx/pdf), montagem do Word, PDF/prévia, verificações,
+                        importação (importExtract, importIdentify, importer) e OCR local (ocr.js)
   ai/
     knowledge.js        base de conhecimento (ASI, desempenho ocupacional, padrão de escrita)
     tasks.js            tarefas de IA com saída estruturada (JSON Schema)
@@ -174,7 +178,9 @@ tests/                  testes ponta a ponta e provedor de IA de teste
 - Mudanças no banco: novo arquivo numerado em `server/db/migrations/`.
 
 ## 7. Limitações conhecidas
-- Modelos `.doc` (Word antigo) e PDFs escaneados (imagem) não são lidos — salve como `.docx` ou PDF com texto.
+- Modelos em PDF escaneado são lidos por OCR: a estrutura e o estilo são reconhecidos, mas a formatação visual vem de *Configurações › Documento* (prefira Word).
+- Importação: fotos HEIC do iPhone precisam ser exportadas como JPG; fotos tortas, com sombra ou desfocadas reduzem a qualidade do OCR (a plataforma avisa e permite a leitura avançada pela IA).
+- O backup criptografado não inclui as conversas e memórias da assistente.
 - Com modelo em PDF, a estrutura e o estilo são seguidos, mas a formatação visual vem de *Configurações › Documento*.
 - Cada conta vê apenas os próprios prontuários; não há compartilhamento entre terapeutas nem perfil de coordenação.
 - Notificações do navegador só aparecem com a plataforma aberta (não há notificações com o navegador fechado).

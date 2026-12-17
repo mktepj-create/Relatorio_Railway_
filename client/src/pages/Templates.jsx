@@ -57,7 +57,7 @@ function TemplateList() {
         <section className="card stack">
           <h2>Enviar modelo</h2>
           <p className="ink2">Envie um relatório que você já usa (Word ou PDF). Prefira um documento sem dados reais de pacientes ou com dados fictícios.</p>
-          <input ref={fileRef} className="input" type="file" accept=".docx,.pdf" onChange={(e) => setF({ ...f, file: e.target.files?.[0] || null })} />
+          <input ref={fileRef} className="input" type="file" accept=".docx,.doc,.odt,.rtf,.pdf" onChange={(e) => setF({ ...f, file: e.target.files?.[0] || null })} />
           <Field label="Tipo de documento"><select className="select" value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}>{REPORT_KINDS.map((k) => <option key={k.v} value={k.v}>{k.l}</option>)}</select></Field>
           <Field label="Nome do modelo (opcional)"><input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
           <button className="btn primary" disabled={!f.file || !!busy} onClick={send}>{busy ? <Spinner /> : <Upload size={17} />}Enviar e analisar</button>

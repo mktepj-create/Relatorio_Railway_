@@ -35,6 +35,9 @@ export default function Dashboard() {
             <Link to="/relatorios?status=em_revisao" className="card stat"><b>{d.counts.em_revisao}</b><span>aguardando revisão</span></Link>
             <Link to="/relatorios?status=aprovado" className="card stat"><b>{d.counts.aprovado}</b><span>relatórios finalizados</span></Link>
           </div>
+          {d.counts.imports_review > 0 && (
+            <Link to="/importar" className="banner warn" style={{ textDecoration: 'none' }}><span style={{ flex: 1 }}><b>{d.counts.imports_review} avaliação(ões) importada(s)</b> aguardando sua revisão antes de entrar no prontuário.</span><span className="btn sm">Revisar</span></Link>
+          )}
           <div className="grid2" style={{ alignItems: 'start' }}>
             <section className="card">
               <div className="card-head"><h2>Continuar de onde parou</h2><Link to="/relatorios" className="btn ghost sm">Ver todos</Link></div>

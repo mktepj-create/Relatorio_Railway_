@@ -10,6 +10,8 @@ import { getTemplate, mapTemplate, saveFile, getFile } from '../services/repo.js
 import { detectType, parseDocx, parsePdf, captureDocxFormatting } from '../services/templateParser.js';
 import { analyzeTemplate } from '../ai/tasks.js';
 import { REPORT_KINDS } from '../../shared/schema.js';
+import { officeConvert } from '../services/pdf.js';
+import { pdfPagesAsPng, ocrImages } from '../services/ocr.js';
 
 export const templatesRouter = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: config.maxUploadMb * 1024 * 1024 } });
@@ -63,11 +65,27 @@ templatesRouter.get('/', ah(async (req, res) => {
 
 templatesRouter.post('/', upload.single('file'), ah(async (req, res) => {
   if (!req.file) throw badRequest('Selecione o arquivo do modelo (PDF ou Word).');
-  const filename = Buffer.from(req.file.originalname, 'latin1').toString('utf8');
+  let filename = Buffer.from(req.file.originalname, 'latin1').toString('utf8');
+  // Word antigo (.doc), ODT e RTF: convertidos para .docx (o arquivo convertido vira a base da exportação).
+  const oldExt = (filename.toLowerCase().match(/\.(doc|odt|rtf)$/) || [])[1];
+  if (oldExt) {
+    req.file.buffer = await officeConvert(req.file.buffer, oldExt, 'docx');
+    filename = filename.replace(/\.(doc|odt|rtf)$/i, '.docx');
+    req.file.mimetype = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  }
   const type = detectType(filename, req.file.mimetype);
   const kind = KINDS.includes(req.body.kind) ? req.body.kind : 'avaliacao_inicial';
-  const name = String(req.body.name || filename.replace(/\.(docx|pdf)$/i, '')).trim().slice(0, 120);
-  const parsed = type === 'docx' ? await parseDocx(req.file.buffer) : await parsePdf(req.file.buffer);
+  const name = String(req.body.name || filename.replace(/\.(docx|pdf|doc|odt|rtf)$/i, '')).trim().slice(0, 120);
+  let parsed;
+  if (type === 'docx') parsed = await parseDocx(req.file.buffer);
+  else {
+    try { parsed = await parsePdf(req.file.buffer); } catch (e) {
+      if (!/texto selecion/.test(e.message)) throw e;
+      // PDF escaneado: leitura por OCR local (estrutura e estilo são reconhecidos; a formatação visual vem das configurações).
+      const pages = await ocrImages(await pdfPagesAsPng(req.file.buffer, { maxPages: 20 }));
+      parsed = { annotated: pages.flatMap((p) => p.lines.filter(Boolean).map((l) => `[ocr] ${l}`)).join('\n'), headerFooter: [], fonts: {}, ocr: true };
+    }
+  }
   if (parsed.annotated.length < 80) throw badRequest('O modelo tem pouco texto para ser analisado. Envie um relatório completo como referência.');
   const f = await saveFile(req.user.id, { filename, mime: req.file.mimetype || (type === 'pdf' ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'), buffer: req.file.buffer });
   const { n } = await one('SELECT count(*)::int n FROM templates WHERE owner_id=$1 AND kind=$2', [req.user.id, kind]);

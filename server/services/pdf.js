@@ -51,6 +51,31 @@ export function docxToPdf(docxBuffer) {
   });
 }
 
+// Conversão genérica pelo LibreOffice (ex.: .doc/.odt/.rtf → .docx).
+export function officeConvert(buffer, inExt, outFmt = 'docx') {
+  return slot(async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'to-conv-'));
+    const profile = path.join(os.tmpdir(), `lo-profile-${crypto.randomUUID()}`);
+    try {
+      const input = path.join(dir, `entrada.${inExt.replace(/[^a-z0-9]/gi, '')}`);
+      await fs.writeFile(input, buffer);
+      await run(config.sofficePath, ['--headless', '--norestore', '--nolockcheck', `-env:UserInstallation=file://${profile}`,
+        '--convert-to', outFmt, '--outdir', dir, input], 120000);
+      return await fs.readFile(path.join(dir, `entrada.${outFmt.split(':')[0]}`));
+    } catch (e) {
+      if (e.code === 'ENOENT' && /soffice/.test(String(e.path || e.message))) throw new AppError(503, 'O conversor de documentos (LibreOffice) não está instalado no servidor.');
+      throw new AppError(400, 'Não foi possível converter este arquivo. Salve-o como .docx ou PDF e envie novamente.');
+    } finally {
+      fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+      fs.rm(profile, { recursive: true, force: true }).catch(() => {});
+    }
+  });
+}
+
+// Executa um comando externo dentro da fila (usado pelo OCR).
+export const queued = (fn) => slot(fn);
+export const runCmd = run;
+
 export function pdfToPngs(pdfBuffer, { dpi = 90, maxPages = 30 } = {}) {
   return slot(async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'to-prev-'));

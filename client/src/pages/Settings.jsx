@@ -8,7 +8,7 @@ const TABS = [['perfil', 'Perfil profissional'], ['documento', 'Documento'], ['i
 
 export default function Settings() {
   const [s, setS] = useState(null);
-  const [tab, setTab] = useState('perfil');
+  const [tab, setTab] = useState(() => { const h = location.hash.slice(1); return TABS.some(([k]) => k === h) ? h : 'perfil'; });
   const [busy, run] = useAction();
   const toast = useToast();
   useEffect(() => { get('/system/settings').then(setS).catch((e) => toast(e, 'err')); }, []); // eslint-disable-line
@@ -140,11 +140,11 @@ function Security() {
       <section className="card stack">
         <h2 className="row"><KeyRound size={19} />Alterar senha</h2>
         <Field label="Senha atual"><input className="input" type="password" value={f.current} onChange={(e) => setF({ ...f, current: e.target.value })} autoComplete="current-password" /></Field>
-        <Field label="Nova senha" hint="Mínimo de 10 caracteres."><input className="input" type="password" value={f.next} onChange={(e) => setF({ ...f, next: e.target.value })} autoComplete="new-password" /></Field>
+        <Field label="Nova senha" hint="Mínimo de 10 caracteres. Não use sequências (1234567890), repetições, seu nome ou e-mail. Uma frase longa é forte e fácil de lembrar."><input className="input" type="password" value={f.next} onChange={(e) => setF({ ...f, next: e.target.value })} autoComplete="new-password" /></Field>
         <Field label="Confirme a nova senha"><input className="input" type="password" value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value })} autoComplete="new-password" /></Field>
         <button className="btn primary" style={{ alignSelf: 'flex-start' }} disabled={!!busy || !f.current || f.next.length < 10} onClick={() => {
           if (f.next !== f.confirm) return toast('As senhas não conferem.', 'err');
-          run('pw', async () => { await post('/auth/password', { current: f.current, next: f.next }); setF({ current: '', next: '', confirm: '' }); load(); }, 'Senha alterada. As demais sessões foram encerradas.');
+          run('pw', async () => { await post('/auth/password', { current: f.current, next: f.next }); setF({ current: '', next: '', confirm: '' }); load(); window.dispatchEvent(new Event('to:auth-refresh')); }, 'Senha alterada. As demais sessões foram encerradas.');
         }}>Alterar senha</button>
       </section>
       <section className="card stack">
@@ -170,7 +170,7 @@ function DataSettings({ s, set, save }) {
         <section className="card stack">
           <h2 className="row"><Download size={19} />Exportar backup criptografado</h2>
           <p className="ink2">Um arquivo com todos os seus dados (crianças, relatórios, versões, atendimentos, objetivos, modelos e documentos), protegido por uma senha que só você conhece. Guarde a senha: sem ela o backup não pode ser aberto.</p>
-          <Field label="Senha do backup" hint="Mínimo de 10 caracteres."><input className="input" type="password" value={pass} onChange={(e) => setPass(e.target.value)} autoComplete="new-password" /></Field>
+          <Field label="Senha do backup" hint="Mínimo de 10 caracteres. Não use sequências (1234567890), repetições, seu nome ou e-mail. Uma frase longa é forte e fácil de lembrar."><input className="input" type="password" value={pass} onChange={(e) => setPass(e.target.value)} autoComplete="new-password" /></Field>
           <button className="btn primary" style={{ alignSelf: 'flex-start' }} disabled={pass.length < 10 || !!busy} onClick={() => run('exp', () => download('/system/backup/export', { method: 'POST', body: { passphrase: pass } }), 'Backup gerado.')}>{busy === 'exp' ? <Spinner /> : <Download size={17} />}Gerar backup</button>
         </section>
         <section className="card stack">

@@ -13,3 +13,4 @@ trap 'kill $PID 2>/dev/null || true' EXIT
 for i in $(seq 1 40); do curl -sf "http://localhost:$PORT/api/health" >/dev/null && break; sleep 0.5; done
 BASE="http://localhost:$PORT" FIXTURES="${FIXTURES:-tests/fixtures}" node tests/e2e.mjs
 BASE="http://localhost:$PORT" node tests/e2e-assistant.mjs
+BASE="http://localhost:$PORT" FIXTURES="${FIXTURES:-tests/fixtures}" node tests/e2e-imports.mjs

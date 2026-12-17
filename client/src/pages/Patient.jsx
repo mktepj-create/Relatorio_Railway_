@@ -54,12 +54,13 @@ export default function Patient() {
         </div>
         <div className="row">
           <button className="btn" onClick={() => setEdit(true)}><Pencil size={17} />Editar cadastro</button>
+          <Link className="btn" to={`/importar?crianca=${p.id}`}><Upload size={17} />Importar avaliação</Link>
           <button className="btn primary" onClick={() => setNewRep(true)}><FilePlus2 size={17} />Novo relatório</button>
         </div>
       </div>
       <div className="tabs" role="tablist">{TABS.map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={`tab ${tab === k ? 'on' : ''}`} onClick={() => setTab(k)}>{l}{k === 'relatorios' && <span className="count">{reports.length}</span>}</button>)}</div>
       {tab === 'resumo' && <Summary p={p} reports={reports} onArchive={archive} onDelete={remove} setTab={setTab} />}
-      {tab === 'relatorios' && <ReportsTab reports={reports} onNew={() => setNewRep(true)} />}
+      {tab === 'relatorios' && <ReportsTab reports={reports} onNew={() => setNewRep(true)} patientId={p.id} />}
       {tab === 'atendimentos' && <Attendances key={rev} p={p} />}
       {tab === 'plano' && <Goals key={rev} p={p} reports={reports} />}
       {tab === 'comparacoes' && <Comparisons p={p} reports={reports} />}
@@ -113,15 +114,15 @@ function Summary({ p, reports, onArchive, onDelete, setTab }) {
   );
 }
 
-function ReportsTab({ reports, onNew }) {
+function ReportsTab({ reports, onNew, patientId }) {
   return (
     <section className="card">
-      <div className="card-head"><h2>Relatórios e avaliações</h2><button className="btn primary sm" onClick={onNew}><FilePlus2 size={16} />Novo</button></div>
+      <div className="card-head"><h2>Relatórios e avaliações</h2><div className="row"><Link className="btn sm" to={`/importar?crianca=${patientId}`}><Upload size={16} />Importar</Link><button className="btn primary sm" onClick={onNew}><FilePlus2 size={16} />Novo</button></div></div>
       {reports.length ? <div className="list">{reports.map((r) => (
         <Link key={r.id} to={`/relatorios/${r.id}`} className="list-item"><FileText size={20} className="muted" />
           <div className="grow"><div className="title">{kindLabel(r.kind)} — {fmtDate(r.assessment_date)}</div><small>{r.approved_at ? `aprovado em ${fmtDate(r.approved_at)}` : `editado ${fmtDateTime(r.updated_at)}`}</small></div>
-          <span className={`badge ${r.status}`}>{STATUS_LABELS[r.status]}</span></Link>
-      ))}</div> : <Empty icon={FileText} title="Nenhum relatório"><button className="btn primary sm" onClick={onNew}>Iniciar avaliação</button></Empty>}
+          {r.imported && <span className="badge hide-mobile">importado</span>}<span className={`badge ${r.status}`}>{STATUS_LABELS[r.status]}</span></Link>
+      ))}</div> : <Empty icon={FileText} title="Nenhum relatório"><div className="row"><button className="btn primary sm" onClick={onNew}>Iniciar avaliação</button><Link className="btn sm" to={`/importar?crianca=${patientId}`}>Importar avaliação já realizada</Link></div></Empty>}
     </section>
   );
 }

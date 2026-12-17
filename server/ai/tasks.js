@@ -391,3 +391,76 @@ Compare os dois documentos da mesma criança, fundamentando-se apenas no que est
     messages: [{ role: 'user', content: prompt }] });
   return pseudo.decodeDeep(out);
 }
+
+// ======================================================================
+// 9. Importação de avaliações já realizadas
+// ======================================================================
+// A IA NÃO reescreve o documento: devolve apenas a classificação e as faixas de linhas de cada seção.
+// O texto de cada seção é recortado do original pelo servidor, preservando exatamente o que a terapeuta escreveu.
+const CONF = S.en(['alta', 'média', 'baixa']);
+const IMPORT_SCHEMA = S.obj({
+  is_assessment_document: S.bool,
+  kind_guess: S.en(REPORT_KINDS.map((k) => k.v)),
+  kind_confidence: CONF,
+  kind_rationale: S.str,
+  template_index: S.int,
+  template_confidence: CONF,
+  template_rationale: S.str,
+  document_title: S.str,
+  assessment_date: S.str,
+  assessment_date_line: S.int,
+  assessment_date_confidence: CONF,
+  sections: S.arr(S.obj({
+    title: S.str, heading_line: S.int, start_line: S.int, end_line: S.int,
+    type: S.en(['identificacao', 'texto', 'objetivos', 'assinatura']),
+    template_section_key: S.str, confidence: CONF,
+  })),
+  fields: S.arr(S.obj({ field_key: S.str, start_line: S.int, end_line: S.int, excerpt: S.str, kind: S.en(['literal', 'interpretado']), option: S.str })),
+  instruments: S.arr(S.obj({ name: S.str, line: S.int })),
+  unrecognized: S.arr(S.obj({ start_line: S.int, end_line: S.int, reason: S.str })),
+  warnings: S.arr(S.str),
+  summary: S.str,
+});
+
+export async function analyzeImport({ userId, numberedText, templates, catalog }) {
+  const ai = await getProvider();
+  const prompt = `A terapeuta está importando para a plataforma uma avaliação que ELA JÁ REALIZOU e registrou anteriormente. Sua tarefa é apenas reconhecer a estrutura do documento — nunca reescrever, resumir, completar ou corrigir o conteúdo.
+
+O documento vem com as linhas numeradas (L1, L2…). Nomes da criança e dos responsáveis e a data de nascimento foram substituídos por marcadores ([CRIANÇA], [RESPONSÁVEL 1], [DATA DE NASCIMENTO]). Mantenha os marcadores se precisar citá-los.
+
+Responda:
+- "is_assessment_document": false se o arquivo claramente não for uma avaliação/relatório de terapia (ex.: nota fiscal, laudo de outro profissional, receita). Mesmo assim preencha o restante como conseguir.
+- "kind_guess" e "kind_confidence": avaliacao_inicial, reavaliacao, evolucao (relatório de evolução/acompanhamento) ou outro. "kind_rationale": em uma frase, o que no texto indica o tipo.
+- "template_index": índice do modelo de relatório cadastrado (lista abaixo) com a mesma estrutura de seções, ou -1 se nenhum corresponder. Compare títulos e ordem das seções; não force correspondência. "template_confidence" e "template_rationale".
+- "document_title": o título do documento exatamente como escrito (vazio se não houver).
+- "assessment_date": data em que a avaliação foi realizada ou o documento emitido, no formato AAAA-MM-DD, SOMENTE se estiver escrita no documento; "assessment_date_line": a linha onde está. Nunca use a data de nascimento. Se houver só um período (ex.: "março a maio de 2024"), use a data final escrita e confiança "baixa". Se não houver data, deixe "" e linha 0.
+- "sections": TODAS as seções do documento, na ordem. "heading_line": linha do título da seção (0 se o trecho não tiver título); "start_line"/"end_line": primeira e última linha do CONTEÚDO (sem o título). As seções devem cobrir todo o texto relevante, sem sobreposição. Um cabeçalho institucional no topo pode ficar fora. "title": o título exatamente como escrito (para trecho sem título, um rótulo curto como "Texto inicial"). "type": identificacao (dados cadastrais), objetivos, assinatura (fechamento, local/data, assinatura) ou texto. "template_section_key": a chave da seção equivalente no modelo escolhido, ou "".
+- "fields": trechos do documento que correspondem a campos do formulário de avaliação da plataforma (catálogo abaixo). "excerpt" deve ser CÓPIA LITERAL do texto das linhas indicadas (pode ser parte de uma linha), sem nenhuma alteração. kind "literal" para campos de texto. Para campos de seleção (select), use kind "interpretado" e em "option" uma opção EXISTENTE do catálogo, somente quando o texto disser isso de forma explícita; caso contrário não inclua. Não mapeie dados de identificação. Prefira poucos mapeamentos corretos a muitos duvidosos.
+- "instruments": instrumentos padronizados citados (nome como escrito e linha).
+- "unrecognized": trechos que você não conseguiu interpretar com segurança (ilegíveis, truncados, fora de contexto), com o motivo.
+- "warnings": pontos que a terapeuta deve conferir (ex.: texto aparentemente cortado, páginas faltando, OCR com erros, data ambígua, duas crianças no mesmo arquivo).
+- "summary": uma frase descrevendo o documento (tipo, áreas avaliadas), sem dados pessoais.
+Não invente nada. Quando não souber, deixe vazio e informe em "warnings".
+
+# Modelos de relatório cadastrados
+${templates.length ? templates.map((t, i) => `[${i}] ${t.name} (${kindLabel(t.kind)}): ${t.sections.map((s) => `${s.key}="${s.title}"`).join('; ')}`).join('\n') : '(nenhum)'}
+
+# Catálogo de campos do formulário (chave | rótulo | tipo | opções)
+${catalog.map((f) => `${f.key} | ${f.label} | ${f.type}${f.options && f.type === 'select' ? ` | ${f.options.join(' / ')}` : ''}`).join('\n')}
+
+<documento>
+${numberedText}
+</documento>`;
+  return ai.json({ task: 'import.analyze', userId, tier: 'writer', system: CORE_SYSTEM, schema: IMPORT_SCHEMA, maxTokens: 48000,
+    messages: [{ role: 'user', content: prompt }] });
+}
+
+// Leitura avançada (opcional, autorizada pela terapeuta em cada envio): transcrição literal de imagem ou PDF escaneado.
+const TRANSCRIBE_SCHEMA = S.obj({ lines: S.arr(S.str), illegible: S.arr(S.str), notes: S.str });
+
+export async function transcribeDocument({ userId, blocks }) {
+  const ai = await getProvider();
+  const content = [...blocks, { type: 'text', text: `Transcreva LITERALMENTE todo o texto deste documento (avaliação de terapia ocupacional), na ordem de leitura, uma linha por item em "lines" (linha vazia "" entre parágrafos; tabelas com células separadas por " | "). Não corrija, não resuma, não complete e não traduza. Palavras ilegíveis: escreva [ilegível] no lugar e liste o contexto em "illegible". Ignore carimbos e rubricas sem texto. Em "notes", informe problemas de leitura (página cortada, borrada, inclinada).` }];
+  return ai.json({ task: 'import.transcribe', userId, tier: 'fast', system: 'Você transcreve documentos com fidelidade absoluta, caractere por caractere.', schema: TRANSCRIBE_SCHEMA, maxTokens: 32000,
+    messages: [{ role: 'user', content }] });
+}
