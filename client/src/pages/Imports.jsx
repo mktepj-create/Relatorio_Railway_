@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { FileUp, FileText, AlertTriangle, Info, CheckCircle2, RefreshCw, Trash2, ChevronDown, ChevronRight, Undo2, Plus, Eye, ScanText, UserPlus, Users, Copy, Loader2, ArrowLeft } from 'lucide-react';
+import { FileUp, FileText, ShieldCheck, AlertTriangle, Info, CheckCircle2, RefreshCw, Trash2, ChevronDown, ChevronRight, Undo2, Plus, Eye, ScanText, UserPlus, Users, Copy, Loader2, ArrowLeft } from 'lucide-react';
 import { get, post, uploadMany, download, fmtDate, fmtDateTime } from '../api.js';
 import { REPORT_KINDS, kindLabel } from '@shared/schema.js';
 import { Modal, Field, Empty, Skeleton, AutoTextarea, Spinner, useAction, useConfirm, useToast, useDebounced } from '../ui.jsx';
 import ConsolidatedFromFiles from '../components/ConsolidatedFromFiles.jsx';
+import { OfficialDocs } from './Forms.jsx';
 
 const ACCEPT = '.pdf,.docx,.doc,.odt,.rtf,.txt,.png,.jpg,.jpeg,.webp,.tif,.tiff,.heic,.bmp';
 const STATUS = { processando: 'Lendo o documento…', revisao: 'Aguardando sua revisão', concluido: 'Importada', erro: 'Não foi possível ler' };
@@ -24,6 +25,8 @@ function ImportList() {
   const [vision, setVision] = useState(false);
   const [drag, setDrag] = useState(false);
   const [cons, setCons] = useState(false);
+  const [tab, setTab] = useState(() => (location.hash === '#oficiais' ? 'oficiais' : 'avaliacoes'));
+  useEffect(() => { history.replaceState(null, '', tab === 'oficiais' ? '#oficiais' : location.pathname + location.search); }, [tab]);
   const [busy, run] = useAction();
   const toast = useToast();
   const confirm = useConfirm();
@@ -68,6 +71,11 @@ function ImportList() {
       <div className="page-head">
         <div><h1>Importar avaliações</h1><p>Traga avaliações que você já realizou (PDF, Word, fotos ou digitalizações), inclusive os questionários antigos preenchidos no próprio formulário: as respostas marcadas nos campos são lidas e ligadas a cada pergunta. Você revisa tudo antes de salvar, e o que for salvo entra no relatório final da criança.</p></div>
       </div>
+      <div className="tabs" role="tablist">
+        <button role="tab" className={`tab ${tab === 'avaliacoes' ? 'on' : ''}`} aria-selected={tab === 'avaliacoes'} onClick={() => setTab('avaliacoes')}><FileUp size={17} />Avaliações de pacientes</button>
+        <button role="tab" className={`tab ${tab === 'oficiais' ? 'on' : ''}`} aria-selected={tab === 'oficiais'} onClick={() => setTab('oficiais')}><ShieldCheck size={17} />Documentos oficiais</button>
+      </div>
+      {tab === 'oficiais' ? <OfficialDocs /> : <>
       <div className="banner ai stack-sm" style={{ marginBottom: 16, alignItems: 'center' }}>
         <span style={{ flex: 1 }}><b>Quer um único relatório com todos os documentos de uma criança?</b> Use o relatório final: a criança é identificada pelos documentos e, se ainda não tiver cadastro, é cadastrada automaticamente.</span>
         <button className="btn primary sm" onClick={() => setCons(true)}>Relatório final da criança</button>
@@ -130,6 +138,7 @@ function ImportList() {
           ))}
         </div>
       )}
+      </>}
     </>
   );
 }

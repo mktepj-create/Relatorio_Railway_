@@ -72,7 +72,6 @@ function Panel({ goLibrary }) {
 function LibraryView() {
   const [list, setList] = useState(null);
   const [add, setAdd] = useState(null);
-  const [install, setInstall] = useState(false);
   const toast = useToast();
   const load = () => get('/forms/library').then(setList).catch((e) => toast(e, 'err'));
   useEffect(() => { load(); }, []); // eslint-disable-line
@@ -82,28 +81,11 @@ function LibraryView() {
     return () => clearTimeout(t);
   }, [list]); // eslint-disable-line
   if (!list) return <div className="card"><Skeleton lines={5} /></div>;
-  const official = list.filter((t) => t.official).sort((a, b) => (a.order || 0) - (b.order || 0));
   const others = list.filter((t) => !t.official);
   const archive = async (t) => { try { await patch(`/forms/library/${t.id}`, { status: t.status === 'ativo' ? 'arquivado' : 'ativo' }); load(); } catch (e) { toast(e, 'err'); } };
   return (
     <div className="stack">
-      <section className="card stack tight">
-        <div className="card-head" style={{ marginBottom: 0 }}>
-          <div><h2 className="row" style={{ margin: 0 }}><ShieldCheck size={19} />Documentos oficiais</h2><small className="muted">Modelos fixos, já conferidos: escolha por criança e envie — sem conferir de novo.</small></div>
-          <button className={`btn ${official.length ? 'sm ghost' : 'primary'}`} onClick={() => setInstall(true)}><Upload size={16} />{official.length ? 'Atualizar pacote' : 'Instalar documentos oficiais'}</button>
-        </div>
-        {!official.length ? <p className="muted" style={{ margin: 0 }}>Ainda não instalados. Use o arquivo “Documentos_oficiais_TO.zip” para cadastrar de uma vez os 5 documentos (AVDs e AIVDs, Perfil Sensorial 2 Criança, Escala Labirinto, Perfil Sensorial 2 Escolar e SPM Casa).</p> : (
-          <div className="list">
-            {official.map((t) => (
-              <div key={t.id} className="list-item">
-                <div className="grow"><div className="title">{t.name} <span className="badge aprovado">Oficial</span></div>
-                  <small className="muted">{t.code} · {t.current ? `${t.current.forGuardians} perguntas` : '—'} · responde: {t.recipient === 'escola' ? 'escola (professor/a)' : 'mãe / responsável'}</small></div>
-                {t.recipient === 'escola' ? <School size={19} color="var(--ink-3)" /> : <Users size={19} color="var(--ink-3)" />}
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
+      <OfficialDocs list={list} onChanged={load} />
       <div className="banner"><FileText size={18} /><span>Outros documentos: envie os documentos <b>preenchíveis</b> (PDF com campos ou Word com campos de formulário). A IA lê todas as perguntas, instruções, alternativas e campos, <b>sem alterar uma vírgula</b>, e liga cada pergunta ao campo do documento. Nada fica disponível para os responsáveis antes da sua conferência página a página.</span></div>
       <div className="row between"><h2 style={{ margin: 0 }}>Outros documentos{others.length ? ` (${others.length})` : ''}</h2><button className="btn" onClick={() => setAdd({})}><Upload size={17} />Adicionar documento</button></div>
       {others.map((t) => {
@@ -138,8 +120,39 @@ function LibraryView() {
         );
       })}
       {add && <AddDoc ctx={add} onClose={() => setAdd(null)} onDone={() => { setAdd(null); load(); }} />}
-      {install && <InstallOfficial onClose={() => setInstall(false)} onDone={() => { setInstall(false); load(); }} />}
     </div>
+  );
+}
+
+// Documentos oficiais fixos: lista e instalação do pacote (usado na Biblioteca e em Importar avaliações).
+export function OfficialDocs({ list: given = null, onChanged = null }) {
+  const [own, setOwn] = useState(null);
+  const [install, setInstall] = useState(false);
+  const toast = useToast();
+  const load = () => (onChanged ? onChanged() : get('/forms/library').then(setOwn).catch((e) => toast(e, 'err')));
+  useEffect(() => { if (!given) load(); }, []); // eslint-disable-line
+  const list = given || own;
+  if (!list) return <div className="card"><Skeleton lines={3} /></div>;
+  const official = list.filter((t) => t.official).sort((a, b) => (a.order || 0) - (b.order || 0));
+  return (
+    <section className="card stack tight">
+      <div className="card-head" style={{ marginBottom: 0 }}>
+        <div><h2 className="row" style={{ margin: 0 }}><ShieldCheck size={19} />Documentos oficiais</h2><small className="muted">Modelos fixos, já conferidos: escolha por criança e envie — sem conferir de novo.</small></div>
+        <button className={`btn ${official.length ? 'sm ghost' : 'primary'}`} onClick={() => setInstall(true)}><Upload size={16} />{official.length ? 'Atualizar pacote' : 'Importar documentos oficiais'}</button>
+      </div>
+      {!official.length ? <p className="muted" style={{ margin: 0 }}>Ainda não importados. Clique em “Importar documentos oficiais” e escolha o arquivo “Documentos_oficiais_TO.zip” para cadastrar de uma vez os 5 documentos (AVDs e AIVDs, Perfil Sensorial 2 Criança, Escala Labirinto, Perfil Sensorial 2 Escolar e SPM Casa).</p> : (
+        <div className="list">
+          {official.map((t) => (
+            <div key={t.id} className="list-item">
+              <div className="grow"><div className="title">{t.name} <span className="badge aprovado">Oficial</span></div>
+                <small className="muted">{t.code} · {t.current ? `${t.current.forGuardians} perguntas` : '—'} · responde: {t.recipient === 'escola' ? 'escola (professor/a)' : 'mãe / responsável'}</small></div>
+              {t.recipient === 'escola' ? <School size={19} color="var(--ink-3)" /> : <Users size={19} color="var(--ink-3)" />}
+            </div>
+          ))}
+        </div>
+      )}
+      {install && <InstallOfficial onClose={() => setInstall(false)} onDone={() => { setInstall(false); load(); }} />}
+    </section>
   );
 }
 
@@ -154,9 +167,9 @@ function InstallOfficial({ onClose, onDone }) {
   };
   const LBL = { instalado: 'instalado', atualizado: 'atualizado', sem_alteracao: 'já estava instalado' };
   return (
-    <Modal title="Instalar documentos oficiais" onClose={res ? onDone : onClose} footer={res ? <button className="btn primary" onClick={onDone}>Concluir</button> : <>
+    <Modal title="Importar documentos oficiais" onClose={res ? onDone : onClose} footer={res ? <button className="btn primary" onClick={onDone}>Concluir</button> : <>
       <button className="btn ghost" onClick={onClose}>Cancelar</button>
-      <button className="btn primary" disabled={!file || busy} onClick={send}>{busy ? <><Loader2 size={16} style={{ animation: 'spin .8s linear infinite' }} />Validando e instalando…</> : 'Instalar'}</button>
+      <button className="btn primary" disabled={!file || busy} onClick={send}>{busy ? <><Loader2 size={16} style={{ animation: 'spin .8s linear infinite' }} />Validando e importando…</> : 'Importar'}</button>
     </>}>
       {res ? (
         <div className="stack tight">
@@ -165,7 +178,13 @@ function InstallOfficial({ onClose, onDone }) {
         </div>
       ) : (
         <div className="stack">
-          <Field label="Pacote de documentos oficiais (.zip)"><input type="file" accept=".zip,application/zip" onChange={(e) => setFile(e.target.files?.[0] || null)} /></Field>
+          <label className={`card dropzone ${file ? 'over' : ''}`} style={{ cursor: 'pointer', textAlign: 'center' }}
+            onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); const f = e.dataTransfer.files?.[0]; if (f) setFile(f); }}>
+            <Upload size={28} className="muted" />
+            <b>{file ? file.name : 'Arraste o arquivo aqui ou clique para escolher'}</b>
+            <small className="muted">Documentos_oficiais_TO.zip</small>
+            <input type="file" accept=".zip,application/zip" style={{ display: 'none' }} onChange={(e) => setFile(e.target.files?.[0] || null)} />
+          </label>
           <p className="muted" style={{ margin: 0, fontSize: 14 }}>Antes de instalar, o sistema confere cada documento: integridade do arquivo, texto literal das perguntas e ligação de cada resposta com o campo certo. Os modelos ficam em branco e não podem ser alterados. Instalar de novo o mesmo pacote não duplica nada.</p>
         </div>
       )}
