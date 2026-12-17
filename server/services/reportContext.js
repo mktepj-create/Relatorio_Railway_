@@ -5,6 +5,7 @@ import { getPatient, getTemplate, getReport } from './repo.js';
 import { getSettings } from './settings.js';
 import { ageAt, assessmentToText, kindLabel } from '../../shared/schema.js';
 import { makePseudo } from '../ai/pseudonymize.js';
+import { loadSources, consolidationBlock } from './consolidation.js';
 
 export async function loadAttendances(userId, patientId, from, to) {
   const params = [patientId, userId];
@@ -48,7 +49,8 @@ export async function buildContext(userId, report) {
   if (report.reference_report_id) reference = await getReport(userId, report.reference_report_id).catch(() => null);
   const pseudo = makePseudo(patient, settings);
   const age = ageAt(patient.birthDate, report.assessment_date || new Date());
-  return { patient, settings, template, values, steps, attendances, goals, reference, pseudo, age };
+  const sources = report.consolidation ? (await loadSources(userId, report.id, { full: true })).filter((x) => x.status === 'lido') : null;
+  return { patient, settings, template, values, steps, attendances, goals, reference, pseudo, age, sources };
 }
 
 // Bloco de contexto clínico (pseudonimizado) enviado à IA.
@@ -64,9 +66,19 @@ export function clinicalBlock(ctx, report, { includeAnalysis = true, includeRefe
   if (patient.frequency) lines.push(`Frequência dos atendimentos: ${patient.frequency}`);
   if (patient.guardians?.length) lines.push(`Responsáveis: ${patient.guardians.map((g, i) => `[RESPONSÁVEL ${i + 1}] (${g.relation || 'relação não informada'})`).join(', ')}`);
 
-  const text = assessmentToText(pseudo.encodeDeep(values), steps, { attendances: attendances.map((a) => ({ ...a, summary: pseudo.encode(a.summary) })) });
-  lines.push('\n# Registros desta avaliação');
-  lines.push(text);
+  const consolidated = !!report.consolidation;
+  const ownSteps = consolidated ? steps.filter((s) => s !== 'complemento') : steps;
+  if (ownSteps.length) {
+    const text = assessmentToText(pseudo.encodeDeep(values), ownSteps, { attendances: attendances.map((a) => ({ ...a, summary: pseudo.encode(a.summary) })) });
+    lines.push(consolidated ? '\n# Registros da terapeuta no formulário desta avaliação' : '\n# Registros desta avaliação');
+    lines.push(text);
+  }
+  if (consolidated) {
+    lines.push(consolidationBlock(ctx.sources || [], report.consolidation));
+    const comp = steps.includes('complemento') ? assessmentToText(pseudo.encodeDeep(values), ['complemento'], {}) : '';
+    lines.push('\n# Complementação da terapeuta (informações ATUAIS fornecidas pela terapeuta agora; NÃO constam dos documentos importados — nunca atribua a um documento)');
+    lines.push(comp.trim() ? comp : '(a terapeuta não acrescentou complementação)');
+  }
 
   const activeGoals = goals.filter((g) => ['ativo', 'parcial', 'atingido'].includes(g.status));
   if (activeGoals.length && !steps.includes('objetivos')) {

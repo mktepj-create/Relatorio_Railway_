@@ -17,6 +17,8 @@ import { clinicalRouter } from './routes/clinical.js';
 import { systemRouter } from './routes/system.js';
 import { assistantRouter } from './routes/assistant.js';
 import { importsRouter } from './routes/imports.js';
+import { consolidationRouter } from './routes/consolidation.js';
+import { recoverStaleSources } from './services/consolidation.js';
 import { recoverStaleImports } from './services/importer.js';
 import { ocrAvailable } from './services/ocr.js';
 import { pdfEngineAvailable } from './services/pdf.js';
@@ -65,6 +67,7 @@ app.use('/api/auth', authRouter);
 app.use('/api/patients', requireAuth, patientsRouter);
 app.use('/api/files', requireAuth, filesRouter);
 app.use('/api/templates', requireAuth, templatesRouter);
+app.use('/api/reports', requireAuth, consolidationRouter);
 app.use('/api/reports', requireAuth, reportsRouter);
 app.use('/api/assistant', requireAuth, assistantRouter);
 app.use('/api/imports', requireAuth, importsRouter);
@@ -85,6 +88,7 @@ async function start() {
   await migrate();
   await recoverStaleTemplates();
   await recoverStaleImports();
+  await recoverStaleSources();
   // Limpeza periódica de sessões expiradas.
   setInterval(() => pool.query('DELETE FROM auth_sessions WHERE expires_at < now()').catch(() => {}), 3600000).unref();
   const server = app.listen(config.port, () => log('info', 'server started', { port: config.port, ai: aiInfo() }));

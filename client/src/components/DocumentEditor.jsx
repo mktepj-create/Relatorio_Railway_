@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Sparkles, Square, History, Save, Wand2, EyeOff, Eye, AlertTriangle, RefreshCw, TextSelect, Check } from 'lucide-react';
+import { Sparkles, Square, History, Save, Wand2, EyeOff, Eye, AlertTriangle, RefreshCw, TextSelect, Check, ArrowUp, ArrowDown, Trash2, Plus } from 'lucide-react';
 import { stream, post, put, get, local, fmtDateTime } from '../api.js';
 import { AutoTextarea, Modal, Spinner, useAction, useConfirm, useToast, useDebounced, Empty } from '../ui.jsx';
 
@@ -50,6 +50,26 @@ export default function DocumentEditor({ rep, setRep, locked, focusSection, setS
     saveSoon(next);
   };
   const setSection = (key, patch) => edit({ ...doc, sections: doc.sections.map((s) => (s.key === key ? { ...s, ...patch } : s)) });
+  // Estrutura livre: incluir, excluir e reordenar seções.
+  const addSection = (index) => {
+    let n = 1;
+    while (doc.sections.some((s) => s.key === `secao_${n}`)) n++;
+    const sections = [...doc.sections];
+    sections.splice(index, 0, { key: `secao_${n}`, title: 'Nova seção', level: 1, type: 'texto', content: '' });
+    edit({ ...doc, sections });
+    setTimeout(() => { const el = document.querySelector(`#sec-secao_${n} .sec-title`); el?.focus(); el?.select(); }, 60);
+  };
+  const moveSection = (index, dir) => {
+    const j = index + dir;
+    if (j < 0 || j >= doc.sections.length) return;
+    const sections = [...doc.sections];
+    [sections[index], sections[j]] = [sections[j], sections[index]];
+    edit({ ...doc, sections });
+  };
+  const removeSection = async (s) => {
+    if (!(await confirm({ title: 'Excluir seção', danger: true, confirmLabel: 'Excluir', message: `A seção "${s.title}" será retirada do documento. A versão anterior fica no histórico de versões (use "Salvar versão" antes, se quiser um ponto de restauração).` }))) return;
+    edit({ ...doc, sections: doc.sections.filter((x) => x.key !== s.key) });
+  };
 
   useEffect(() => {
     const h = (e) => { if (dirty.current) { e.preventDefault(); e.returnValue = ''; } };
@@ -154,8 +174,10 @@ export default function DocumentEditor({ rep, setRep, locked, focusSection, setS
       )}
       <div className="sheet">
         <AutoTextarea className="doc-title" value={doc.title || ''} onChange={(v) => edit({ ...doc, title: v.replace(/\n/g, ' ') })} disabled={locked} minRows={1} aria-label="Título do documento" />
-        {doc.sections.map((s) => (
-          <section key={s.key} id={`sec-${s.key}`} className={`sec ${s.hidden ? 'hidden-sec' : ''}`}>
+        {doc.sections.map((s, idx) => (
+          <div key={s.key}>
+          {!locked && <div className="add-sec"><button className="btn ghost sm" onClick={() => addSection(idx)} title="Incluir uma seção aqui"><Plus size={14} />Seção aqui</button></div>}
+          <section id={`sec-${s.key}`} className={`sec ${s.hidden ? 'hidden-sec' : ''}`}>
             <input className="sec-title" value={s.title} onChange={(e) => setSection(s.key, { title: e.target.value })} disabled={locked} aria-label="Título da seção" style={s.level === 2 ? { fontSize: 14, paddingLeft: 8 } : undefined} />
             {!locked && (
               <div className="sec-tools">
@@ -164,19 +186,32 @@ export default function DocumentEditor({ rep, setRep, locked, focusSection, setS
                   const ta = document.querySelector(`#sec-${s.key} textarea`);
                   const sel = ta ? s.content.slice(ta.selectionStart, ta.selectionEnd) : '';
                   if (!sel.trim()) return toast('Selecione um trecho do texto da seção primeiro.', 'err');
-                  setRewrite({ key: s.key, mode: 'passage', original: sel, instruction: '' });
+                  setRewrite({ key: s.key, mode: 'passage', original: sel, instruction: '', start: ta.selectionStart, end: ta.selectionEnd, base: s.content });
                 }}><TextSelect size={15} /><span className="hide-mobile">Trecho</span></button>
                 <button className="btn ghost sm" title={s.hidden ? 'Incluir no documento' : 'Não incluir no documento'} onClick={() => setSection(s.key, { hidden: !s.hidden })}>{s.hidden ? <Eye size={15} /> : <EyeOff size={15} />}</button>
+                <span className="sec-move">
+                  <button className="btn ghost sm" title="Mover para cima" disabled={idx === 0} onClick={() => moveSection(idx, -1)}><ArrowUp size={15} /></button>
+                  <button className="btn ghost sm" title="Mover para baixo" disabled={idx === doc.sections.length - 1} onClick={() => moveSection(idx, 1)}><ArrowDown size={15} /></button>
+                </span>
+                <button className="btn ghost sm" title="Excluir seção" onClick={() => removeSection(s)}><Trash2 size={15} /></button>
               </div>
             )}
             <AutoTextarea className="sec-text" value={s.content} onChange={(v) => setSection(s.key, { content: v })} disabled={locked} minRows={2} aria-label={s.title} />
           </section>
+          </div>
         ))}
+        {!locked && <div className="add-sec" style={{ opacity: 1 }}><button className="btn ghost sm" onClick={() => addSection(doc.sections.length)}><Plus size={14} />Incluir seção no final</button></div>}
       </div>
       <p className="hint">Use **texto** para negrito e inicie a linha com "- " para itens de lista. A formatação final segue o modelo.</p>
       {rewrite && <RewriteModal rep={rep} rw={rewrite} onClose={() => setRewrite(null)} onAccept={(text) => {
         const sec = doc.sections.find((x) => x.key === rewrite.key);
-        const content = rewrite.mode === 'section' ? text : sec.content.replace(rewrite.original, text);
+        if (!sec) { setRewrite(null); return; }
+        // Não sobrescreve em silêncio: se a seção mudou enquanto a IA trabalhava, pede para refazer.
+        if ((rewrite.mode === 'section' && sec.content !== rewrite.original) || (rewrite.mode === 'passage' && sec.content !== rewrite.base)) {
+          toast('O texto da seção mudou enquanto a IA trabalhava. Nada foi substituído; selecione o trecho de novo.', 'err');
+          setRewrite(null); return;
+        }
+        const content = rewrite.mode === 'section' ? text : sec.content.slice(0, rewrite.start) + text + sec.content.slice(rewrite.end);
         setSection(rewrite.key, { content });
         setRewrite(null);
       }} />}
@@ -185,17 +220,36 @@ export default function DocumentEditor({ rep, setRep, locked, focusSection, setS
   );
 }
 
+const PRESETS = [
+  ['redacao', 'Melhorar a redação', 'Melhorar a redação, mantendo o tom técnico'],
+  ['tecnico', 'Mais técnica', 'Tornar a linguagem mais técnica, com terminologia de Terapia Ocupacional e Integração Sensorial'],
+  ['gramatica', 'Corrigir gramática', 'Corrigir apenas erros gramaticais, de concordância e pontuação, sem mudar o restante'],
+  ['clareza', 'Mais clareza', 'Deixar o texto mais claro e direto'],
+  ['reorganizar', 'Reorganizar', 'Reorganizar a ordem das ideias para uma leitura mais lógica'],
+  ['repeticoes', 'Reduzir repetições', 'Eliminar repetições de palavras e de ideias'],
+  ['complementar', 'Complementar com os dados', ''],
+];
+
 function RewriteModal({ rep, rw, onClose, onAccept }) {
   const [instruction, setInstruction] = useState(rw.instruction);
+  const [action, setAction] = useState('');
   const [out, setOut] = useState(null);
   const [busy, run] = useAction();
-  const go = () => run('rw', async () => setOut(await post(`/reports/${rep.id}/rewrite`, { mode: rw.mode, section_key: rw.key, text: rw.original, instruction })));
+  const go = (act = action, instr = instruction) => run('rw', async () => setOut(await post(`/reports/${rep.id}/rewrite`, { mode: rw.mode, section_key: rw.key, text: rw.original, instruction: instr, action: act })));
   return (
     <Modal title={rw.mode === 'section' ? 'Reescrever seção' : 'Reescrever trecho'} onClose={onClose} size="lg" footer={<>
       <button className="btn ghost" onClick={onClose}>Cancelar</button>
       {out ? <button className="btn primary" onClick={() => onAccept(out.text)}><Check size={17} />Usar esta versão</button>
-        : <button className="btn ai" onClick={go} disabled={!!busy}>{busy ? <><Spinner />Reescrevendo…</> : <><Wand2 size={17} />Reescrever</>}</button>}
+        : <button className="btn ai" onClick={() => go()} disabled={!!busy}>{busy ? <><Spinner />Reescrevendo…</> : <><Wand2 size={17} />Reescrever</>}</button>}
     </>}>
+      {rw.mode === 'passage' && (
+        <div className="rw-presets" role="group" aria-label="Ações rápidas">
+          {PRESETS.map(([k, label, instr]) => (
+            <button key={k} type="button" className={`chip ${action === k ? 'on' : ''}`} disabled={!!busy} onClick={() => { setAction(k); setInstruction(instr); setOut(null); go(k, instr); }}>{label}</button>
+          ))}
+        </div>
+      )}
+      {action === 'complementar' && <small className="muted">A IA só acrescenta o que estiver nos documentos, nos registros ou na sua complementação, e lista abaixo de onde veio cada acréscimo.</small>}
       <label className="field"><span className="label">Orientação</span>
         <input className="input" value={instruction} onChange={(e) => setInstruction(e.target.value)} placeholder={rw.mode === 'section' ? 'Ex.: mais concisa; detalhar a relação com a alimentação' : 'Ex.: linguagem mais clara para a escola'} onKeyDown={(e) => { if (e.key === 'Enter') go(); }} />
       </label>

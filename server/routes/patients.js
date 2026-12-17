@@ -169,7 +169,7 @@ patientsRouter.get('/:id/reports', ah(async (req, res) => {
   const rows = (await q('SELECT * FROM reports WHERE patient_id=$1 AND owner_id=$2 ORDER BY coalesce(assessment_date, created_at::date) DESC', [p.id, req.user.id])).rows;
   res.json(rows.map((r) => {
     const m = mapReport(r, { withContent: false });
-    return { id: m.id, kind: m.kind, status: m.status, title: m.title, assessment_date: m.assessment_date, created_at: m.created_at, updated_at: m.updated_at, approved_at: m.approved_at, template_id: m.template_id, has_content: !!r.content, imported: !!m.imported };
+    return { id: m.id, kind: m.kind, status: m.status, title: m.title, assessment_date: m.assessment_date, created_at: m.created_at, updated_at: m.updated_at, approved_at: m.approved_at, template_id: m.template_id, has_content: !!r.content, imported: !!m.imported, consolidated: !!m.consolidation };
   }));
 }));
 

@@ -131,6 +131,7 @@ const TABLES = [
   { name: 'patient_files', enc: ['data'] },
   { name: 'templates', enc: ['data'] },
   { name: 'reports', enc: ['data', 'content'] },
+  { name: 'report_sources', enc: ['data'] },
   { name: 'report_versions', enc: ['content'], via: 'report' },
   { name: 'chat_messages', enc: ['data'], via: 'report' },
   { name: 'attendances', enc: ['data'] },

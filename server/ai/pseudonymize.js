@@ -17,13 +17,18 @@ export function makePseudo(patient, settings) {
   const realChild = !full ? (patient?.identifier || 'a criança')
     : childRef === 'nome_completo' ? full : childRef === 'iniciais' ? initials(full) : childRef === 'a_crianca' ? 'a criança' : first;
 
+  // Ordem importa: nomes completos de todos primeiro (criança e responsáveis), depois partes de nomes.
+  // Assim "Ana Souza" (mãe) não vira "Ana [CRIANÇA]" quando a criança também é "Souza".
+  const partsChild = [];
+  const childParts = new Set();
   if (full) {
-    enc.push([new RegExp(`\\b${esc(full)}\\b`, 'gi'), '[CRIANÇA]']);
-    // Partes do nome com 3+ letras (nome e sobrenomes) também são substituídas.
+    enc.push([new RegExp(`(?<![\\p{L}])${esc(full)}(?![\\p{L}])`, 'giu'), '[CRIANÇA]']);
     for (const part of full.split(/\s+/).filter((w) => w.length >= 3).sort((a, b) => b.length - a.length)) {
-      enc.push([new RegExp(`(?<![\\p{L}])${esc(part)}(?![\\p{L}])`, 'giu'), '[CRIANÇA]']);
+      childParts.add(part.toLowerCase());
+      partsChild.push([new RegExp(`(?<![\\p{L}])${esc(part)}(?![\\p{L}])`, 'giu'), '[CRIANÇA]']);
     }
   }
+  const partsGuardian = [];
   if (settings?.ai?.pseudonymize !== false) {
     (patient?.guardians || []).forEach((g, i) => {
       const n = (g.name || '').trim();
@@ -31,12 +36,13 @@ export function makePseudo(patient, settings) {
       const token = `[RESPONSÁVEL ${i + 1}]`;
       enc.push([new RegExp(`(?<![\\p{L}])${esc(n)}(?![\\p{L}])`, 'giu'), token]);
       const gFirst = n.split(/\s+/)[0];
-      if (gFirst.length >= 3) enc.push([new RegExp(`(?<![\\p{L}])${esc(gFirst)}(?![\\p{L}])`, 'giu'), token]);
+      if (gFirst.length >= 3 && !childParts.has(gFirst.toLowerCase())) partsGuardian.push([new RegExp(`(?<![\\p{L}])${esc(gFirst)}(?![\\p{L}])`, 'giu'), token]);
       const rel = (g.relation || '').trim().toLowerCase();
       dec.push([token, ARTICLES[rel] || (rel ? `o(a) ${rel}` : 'o(a) responsável')]);
     });
-    if (patient?.school && patient.school.trim().length >= 4) enc.push([new RegExp(esc(patient.school.trim()), 'gi'), '[ESCOLA]']);
   }
+  enc.push(...partsChild, ...partsGuardian);
+  if (settings?.ai?.pseudonymize !== false && patient?.school && patient.school.trim().length >= 4) enc.push([new RegExp(esc(patient.school.trim()), 'gi'), '[ESCOLA]']);
 
   const encode = (text) => {
     if (typeof text !== 'string' || !text) return text;
@@ -55,7 +61,8 @@ export function makePseudo(patient, settings) {
   const decode = (text) => {
     if (typeof text !== 'string' || !text) return text;
     let t = text;
-    const all = [...dec, ['[CRIANÇA]', realChild], ['[ESCOLA]', patient?.school || 'a escola']];
+    const bd = patient?.birthDate ? patient.birthDate.split('-').reverse().join('/') : 'data de nascimento não informada';
+    const all = [...dec, ['[CRIANÇA]', realChild], ['[ESCOLA]', patient?.school || 'a escola'], ['[DATA DE NASCIMENTO]', bd]];
     for (const [token, real] of all) {
       // Início de frase recebe maiúscula (ex.: "A criança apresentou", "A mãe relatou").
       t = t.replace(new RegExp(`(^|[.!?]\\s+|\\n\\s*)${esc(token)}`, 'g'), (_m, pre) => pre + cap(real));

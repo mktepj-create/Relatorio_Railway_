@@ -14,7 +14,8 @@ import { docxToPdf, pdfToPngs } from '../services/pdf.js';
 import * as ai from '../ai/tasks.js';
 import { memoryBlock } from '../assistant/memory.js';
 import { onApproved } from '../assistant/learning.js';
-import { DEFAULT_STEPS, STEP_ORDER, REPORT_KINDS, fieldByKey, kindLabel, SOURCES } from '../../shared/schema.js';
+import { DEFAULT_STEPS, STEP_ORDER, REPORT_KINDS, fieldByKey, kindLabel, SOURCES, assessmentToText } from '../../shared/schema.js';
+import { loadSources, sourceSummary, sourcesHash, consolidationChecks, decodeForDisplay } from '../services/consolidation.js';
 
 export const reportsRouter = express.Router();
 const KINDS = REPORT_KINDS.map((k) => k.v);
@@ -56,7 +57,7 @@ reportsRouter.get('/', ah(async (req, res) => {
   res.json(rows.map((r) => {
     const d = open(r.data); const p = open(r.pdata);
     return { id: r.id, kind: r.kind, status: r.status, assessment_date: r.assessment_date, created_at: r.created_at, updated_at: r.updated_at, approved_at: r.approved_at,
-      title: d.title, patient_id: r.patient_id, patient_name: p.name || p.identifier, progress: d.progress ?? null };
+      title: d.title, patient_id: r.patient_id, patient_name: p.name || p.identifier, progress: d.progress ?? null, consolidated: !!d.consolidation, imported: !!d.imported };
   }));
 }));
 
@@ -110,8 +111,18 @@ reportsRouter.get('/:id', ah(async (req, res) => {
     if (ref) reference = { id: ref.id, kind: ref.kind, assessment_date: ref.assessment_date, status: ref.status, title: ref.title, values: ref.values || {} };
   }
   const { n: versions } = await one('SELECT count(*)::int n FROM report_versions WHERE report_id=$1', [r.id]);
+  let consolidated = null;
+  if (r.consolidation) {
+    const all = await loadSources(req.user.id, r.id, { full: true });
+    consolidated = {
+      sources: all.map(sourceSummary),
+      stale: !!r.consolidation.at && r.consolidation.sources_hash !== sourcesHash(all),
+      consolidation: r.consolidation.at ? decodeForDisplay(patient, await getSettings(req.user.id), r.consolidation) : null,
+    };
+  }
   res.json({
     ...publicReport(r),
+    ...(consolidated ? { consolidation: consolidated.consolidation, sources: consolidated.sources, consolidation_stale: consolidated.stale, consolidated: true } : {}),
     missing: missingImportant(r.values || {}, r.steps || []),
     patient: { id: patient.id, name: patient.name, identifier: patient.identifier, birthDate: patient.birthDate, diagnosis: patient.diagnosis, guardians: patient.guardians, consentAi: patient.consentAi },
     template: template ? { id: template.id, name: template.name, kind: template.kind, status: template.status, source_type: template.source_type, structure: template.structure, formatting: template.formatting ? { unmatched: template.formatting.unmatched } : null } : null,
@@ -348,7 +359,7 @@ reportsRouter.post('/:id/analysis/answer', ah(async (req, res) => {
 
 // ---------------- transformação em texto técnico / reescrita ----------------
 reportsRouter.post('/:id/rewrite', ah(async (req, res) => {
-  const body = parse(z.object({ mode: z.enum(['technical', 'passage', 'section']), text: z.string().max(40000).default(''), instruction: z.string().max(2000).optional(), section_key: z.string().max(60).optional() }), req.body);
+  const body = parse(z.object({ mode: z.enum(['technical', 'passage', 'section']), text: z.string().max(40000).default(''), instruction: z.string().max(2000).optional(), section_key: z.string().max(60).optional(), action: z.string().max(40).optional() }), req.body);
   const report = await getReport(req.user.id, req.params.id);
   const ctx = await buildContext(req.user.id, report);
   await aiAllowed(req.user.id, ctx.patient);
@@ -359,7 +370,7 @@ reportsRouter.post('/:id/rewrite', ah(async (req, res) => {
     userId: req.user.id, prefs: (await memoryBlock(req.user.id)).text, mode: body.mode, text: body.mode === 'section' ? (curSec?.content || '') : body.text, instruction: body.instruction,
     block: body.mode === 'technical' ? null : clinicalBlock(ctx, report),
     sectionTitle: curSec?.title || tplSec?.title, sectionPurpose: tplSec ? `${tplSec.purpose}; ${tplSec.expected_content}` : '',
-    styleHint: style ? `${style.person}; ${style.verb_tense}; ${style.tone}` : '', pseudo: ctx.pseudo,
+    styleHint: style ? `${style.person}; ${style.verb_tense}; ${style.tone}` : '', pseudo: ctx.pseudo, action: body.action || '',
   });
   res.json(out);
 }));
@@ -371,6 +382,13 @@ reportsRouter.post('/:id/generate', ah(async (req, res) => {
   assertEditable(report);
   const ctx = await buildContext(req.user.id, report);
   await aiAllowed(req.user.id, ctx.patient);
+  if (report.consolidation) {
+    const all = await loadSources(req.user.id, report.id, { full: true });
+    if (!all.length) throw badRequest('Adicione os documentos da criança na etapa "Documentos" antes de gerar o relatório consolidado.');
+    if (all.some((x) => x.status === 'processando')) throw conflict('Ainda há documentos em leitura. Aguarde terminar.');
+    if (!report.consolidation.at) throw conflict('Consolide as informações dos documentos antes de gerar o relatório (etapa "Documentos").');
+    if (report.consolidation.sources_hash !== sourcesHash(all)) throw conflict('Os documentos mudaram desde a última consolidação. Consolide novamente antes de gerar.');
+  }
   res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
   const send = (event, payload) => res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
   const ctrl = new AbortController();
@@ -426,12 +444,21 @@ reportsRouter.post('/:id/review', ah(async (req, res) => {
   assertEditable(report);
   const ctx = await buildContext(req.user.id, report);
   const det = deterministicChecks({ report, template: ctx.template });
+  if (report.consolidation) {
+    const all = await loadSources(req.user.id, report.id, { full: true });
+    const corpus = [
+      ...all.map((x) => (x.lines || []).join('\n')),
+      assessmentToText(report.values || {}, report.steps || [], { attendances: ctx.attendances || [] }),
+      ctx.patient.frequency || '', ctx.patient.diagnosis || '', ctx.age?.text || '',
+    ].join('\n');
+    det.push(...consolidationChecks({ report, sources: all, corpus }));
+  }
   let aiOut = { overall: '', issues: [] };
   let aiError = null;
   if (report.content?.sections?.length) {
     try {
       await aiAllowed(req.user.id, ctx.patient);
-      aiOut = await ai.review({ userId: req.user.id, prefs: (await memoryBlock(req.user.id)).text, block: clinicalBlock(ctx, report, { includeReference: false }), template: ctx.template, sections: aiSections(report.content.sections), pseudo: ctx.pseudo });
+      aiOut = await ai.review({ userId: req.user.id, prefs: (await memoryBlock(req.user.id)).text, block: clinicalBlock(ctx, report, { includeReference: false }), template: ctx.template, sections: aiSections(report.content.sections), pseudo: ctx.pseudo, consolidated: !!report.consolidation });
     } catch (e) { aiError = e.message; }
   }
   const issues = [...aiOut.issues.map((i) => ({ ...i, origin: 'ia' })), ...det].map((i) => ({ ...i, id: crypto.randomUUID().slice(0, 8), state: 'aberto' }));

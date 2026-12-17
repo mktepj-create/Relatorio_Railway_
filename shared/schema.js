@@ -204,9 +204,27 @@ export const STEPS = {
       ],
     }],
   },
+  complemento: {
+    key: 'complemento', label: 'Complementação da terapeuta', short: 'Complementação',
+    groups: [{
+      key: 'complemento', label: 'Informações complementares (não constam nos documentos importados)', fields: [
+        { key: 'complemento.adicionais', label: 'Informações adicionais sobre a criança', type: 'text', important: true,
+          placeholder: 'Dados que você conhece e que não aparecem nos documentos.' },
+        { key: 'complemento.observacoes', label: 'Observações clínicas atuais', type: 'text', important: true },
+        { key: 'complemento.evolucao', label: 'Evoluções percebidas durante os atendimentos', type: 'text' },
+        { key: 'complemento.familia', label: 'Informações fornecidas pela família', type: 'text' },
+        { key: 'complemento.comportamento', label: 'Aspectos comportamentais e funcionais', type: 'text' },
+        { key: 'complemento.escola', label: 'Informações da escola ou de outros profissionais', type: 'text' },
+        { key: 'complemento.esclarecimentos', label: 'Esclarecimentos sobre pontos das avaliações (divergências, dúvidas)', type: 'text',
+          placeholder: 'Ex.: a diferença na alimentação entre 2023 e 2024 se deve à introdução de nova rotina; a informação correta é…' },
+        { key: 'complemento.livre', label: 'Anotações livres (pode escrever em linguagem simples)', type: 'text', rewrite: true },
+        { key: 'complemento.fonte', label: 'Fonte das informações complementares', type: 'sources' },
+      ],
+    }],
+  },
 };
 
-export const STEP_ORDER = ['periodo', 'contexto', 'sensorial', 'motor', 'participacao', 'instrumentos', 'objetivos', 'evolucao', 'observacoes'];
+export const STEP_ORDER = ['periodo', 'contexto', 'sensorial', 'motor', 'participacao', 'instrumentos', 'objetivos', 'evolucao', 'observacoes', 'complemento'];
 
 export const DEFAULT_STEPS = {
   avaliacao_inicial: ['contexto', 'sensorial', 'motor', 'participacao', 'instrumentos', 'observacoes'],

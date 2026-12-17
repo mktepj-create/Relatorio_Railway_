@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams, useNavigate, useLocation } from 'react-router-dom';
-import { ClipboardList, Brain, FileText, ShieldCheck, ArrowLeft, FileUp, MessageSquareText, Cloud, CloudOff, Loader2, Settings2, Lock, AlertTriangle, Trash2 } from 'lucide-react';
+import { ClipboardList, Brain, FileText, ShieldCheck, ArrowLeft, FileUp, FolderOpen, PenLine, HelpCircle, MessageSquareText, Cloud, CloudOff, Loader2, Settings2, Lock, AlertTriangle, Trash2 } from 'lucide-react';
 import { get, patch, put, del, local, fmtDate, fmtDateTime, download } from '../api.js';
 import { kindLabel, STATUS_LABELS, stepProgress, STEP_ORDER, STEPS } from '@shared/schema.js';
 import { Modal, Field, Skeleton, useToast, useDebounced, useConfirm, Spinner } from '../ui.jsx';
@@ -9,6 +9,7 @@ import ChatPanel from '../components/ChatPanel.jsx';
 import AnalysisPanel from '../components/AnalysisPanel.jsx';
 import DocumentEditor from '../components/DocumentEditor.jsx';
 import ReviewPanel from '../components/ReviewPanel.jsx';
+import SourcesPanel from '../components/SourcesPanel.jsx';
 
 export default function ReportWorkspace() {
   const { id } = useParams();
@@ -28,10 +29,13 @@ export default function ReportWorkspace() {
   const pending = useRef({});
   const draftKey = `to-form-${id}`;
   const [recover, setRecover] = useState(null);
+  const firstLoad = useRef(false);
 
   const load = useCallback(() => get(`/reports/${id}`).then((r) => {
     setRep(r); setValues(r.values || {});
     if (r.content?.sections?.length) setStage((s) => (s === 'form' && r.status !== 'rascunho' ? 'review' : s));
+    else if (r.consolidated && !firstLoad.current) setStage('sources');
+    firstLoad.current = true;
     const d = local.get(draftKey);
     if (d?.patch && Object.keys(d.patch).length && r.status !== 'aprovado') setRecover(d);
   }).catch((e) => setErr(e)), [id]); // eslint-disable-line
@@ -97,13 +101,19 @@ export default function ReportWorkspace() {
 
   const locked = rep.status === 'aprovado';
   const patientName = rep.patient.name || rep.patient.identifier;
-  const stages = [
+  const stages = rep.consolidated ? [
+    ['sources', 'Documentos', FolderOpen, `${rep.sources?.length || 0}`],
+    ['form', 'Complementação', PenLine, null],
+  ] : [
     ['form', 'Preenchimento', ClipboardList, `${progressPct}%`],
     ['analysis', 'Análise clínica', Brain, rep.analysis ? '✓' : null],
-    ['doc', 'Documento', FileText, rep.content?.sections?.length ? '✓' : null],
-    ['review', 'Revisão e exportação', ShieldCheck, rep.review ? `${rep.review.issues.filter((i) => i.state === 'aberto').length}` : null],
   ];
+  stages.push(...[
+    ['doc', 'Documento', FileText, rep.content?.sections?.length ? '✓' : null],
+    ['review', rep.consolidated ? 'Auditoria e exportação' : 'Revisão e exportação', ShieldCheck, rep.review ? `${rep.review.issues.filter((i) => i.state === 'aberto').length}` : null],
+  ]);
   const showChat = stage === 'form' || stage === 'analysis';
+  const wsClass = stage === 'sources' ? 'nochat' : '';
   const anySave = [save, docSave];
   const saveView = anySave.includes('error') ? ['err', <CloudOff key="i" size={15} />, 'Erro ao salvar']
     : anySave.includes('saving') || anySave.includes('pending') ? ['', <Loader2 key="i" size={15} style={{ animation: 'spin .8s linear infinite' }} />, 'Salvando…']
@@ -115,7 +125,7 @@ export default function ReportWorkspace() {
         <Link to={`/pacientes/${rep.patient_id}`} className="icon-btn" aria-label="Voltar ao prontuário"><ArrowLeft size={20} /></Link>
         <div style={{ flex: 1, minWidth: 200 }}>
           <h1>{patientName}</h1>
-          <small>{kindLabel(rep.kind)} · {fmtDate(rep.assessment_date)} · {rep.template ? `modelo: ${rep.template.name}` : 'estrutura padrão'}{rep.reference ? ` · referência: ${kindLabel(rep.reference.kind)} de ${fmtDate(rep.reference.assessment_date)}` : ''}</small>
+          <small>{rep.consolidated ? `Relatório consolidado (${kindLabel(rep.kind)}) · ${rep.sources?.length || 0} documento(s)` : kindLabel(rep.kind)} · {fmtDate(rep.assessment_date)} · {rep.template ? `modelo: ${rep.template.name}` : 'estrutura padrão'}{rep.reference ? ` · referência: ${kindLabel(rep.reference.kind)} de ${fmtDate(rep.reference.assessment_date)}` : ''}</small>
         </div>
         <span className={`save-ind ${saveView[0]}`} role="status">{saveView[1]}{saveView[2]}</span>
         <span className={`badge ${rep.status}`}>{STATUS_LABELS[rep.status]}</span>
@@ -137,9 +147,11 @@ export default function ReportWorkspace() {
           </button>
         ))}
       </div>
-      <div className={`ws ${showChat ? '' : 'nochat'}`}>
+      <div className={`ws ${showChat ? '' : 'nochat'} ${wsClass}`}>
         <div>
-          {stage === 'form' && <AssessmentForm rep={rep} values={values} update={update} locked={locked} step={step} setStep={setStep} onFinish={() => { flushRef.current(); setStage('analysis'); }} />}
+          {stage === 'sources' && <SourcesPanel rep={rep} reload={load} locked={locked} onNext={() => setStage('form')} />}
+          {stage === 'form' && rep.consolidated && <ComplementHints rep={rep} values={values} update={update} locked={locked} />}
+          {stage === 'form' && <AssessmentForm rep={rep} values={values} update={update} locked={locked} step={step} setStep={setStep} onFinish={() => { flushRef.current(); setStage(rep.consolidated ? 'doc' : 'analysis'); }} />}
           {stage === 'analysis' && <AnalysisPanel rep={rep} setRep={setRep} values={values} onValues={onValues} missing={rep.missing || []} locked={locked}
             goToField={(s) => { setStep(Math.max(0, rep.steps.indexOf(s))); setStage('form'); }} onNext={() => setStage('doc')} />}
           {stage === 'doc' && <DocumentEditor rep={rep} setRep={setRep} locked={locked} focusSection={focusSection} setSaveState={setDocSave} autoGen={autoGen} onAutoGenDone={() => setAutoGen(null)} />}
@@ -150,6 +162,29 @@ export default function ReportWorkspace() {
       {showChat && !chat && <button className="btn ai fab" onClick={() => setChat(true)}><MessageSquareText size={18} />Registrar conversando</button>}
       {meta && <MetaModal rep={rep} onClose={() => setMeta(false)} onSaved={() => { setMeta(false); load(); }} onDeleted={() => nav(`/pacientes/${rep.patient_id}`)} confirm={confirm} />}
     </>
+  );
+}
+
+// Na complementação do relatório consolidado: divergências e lacunas encontradas nos documentos.
+function ComplementHints({ rep, values, update, locked }) {
+  const c = rep.consolidation?.result;
+  if (!c) return <div className="banner warn" style={{ marginBottom: 14 }}><AlertTriangle size={18} /><span>Os documentos ainda não foram consolidados. Volte à etapa "Documentos" e clique em "Consolidar informações".</span></div>;
+  const ask = (text) => {
+    const cur = values['complemento.esclarecimentos'] || '';
+    update({ 'complemento.esclarecimentos': `${cur}${cur ? '\n' : ''}${text}: ` });
+    setTimeout(() => document.querySelector('textarea[aria-label*="Esclarecimentos"], [id] textarea')?.focus(), 50);
+  };
+  if (!c.divergences?.length && !c.gaps?.length) return null;
+  return (
+    <section className="card stack" style={{ marginBottom: 14 }}>
+      <h2 className="row"><HelpCircle size={19} />O que os documentos não esclarecem</h2>
+      <small className="muted">Responda o que souber nos campos abaixo. A IA usa estas informações como complementação sua, sem atribuí-las aos documentos.</small>
+      {c.divergences?.length > 0 && <div className="cblock warn"><b>Divergências entre documentos</b><ul>{c.divergences.map((d, i) => (
+        <li key={i}><b>{d.description}:</b> {d.detail}{d.question_for_therapist && <> <i>— {d.question_for_therapist}</i></>}
+          {!locked && <button className="btn sm ghost" style={{ marginLeft: 6 }} onClick={() => ask(d.description)}>Esclarecer</button>}</li>
+      ))}</ul></div>}
+      {c.gaps?.length > 0 && <div className="cblock"><b>Sem dados suficientes nos documentos</b><ul>{c.gaps.map((g, i) => <li key={i}><b>{g.area}:</b> {g.why}</li>)}</ul></div>}
+    </section>
   );
 }
 

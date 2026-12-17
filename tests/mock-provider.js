@@ -107,6 +107,46 @@ export const mockProvider = {
         instruments: [], unrecognized: [], warnings: [], summary: 'Avaliação de terapia ocupacional com foco sensorial.',
       };
     }
+    if (task === 'source.read') {
+      const doc = (text.match(/<documento>\n([\s\S]*?)\n<\/documento>/) || [])[1] || '';
+      const lines = doc.split('\n').map((l) => { const m = l.match(/^L(\d+): ?(.*)$/); return m ? { n: Number(m[1]), t: m[2] } : null; }).filter(Boolean);
+      const dom = (t) => (/tátil|textur|toque/i.test(t) ? 'sensorial_tatil' : /balanç|vestibular|equil/i.test(t) ? 'sensorial_vestibular' : /propriocep|empurr|salt/i.test(t) ? 'sensorial_proprioceptivo'
+        : /aliment|sono|vestu|banho/i.test(t) ? 'avd' : /escola|professor/i.test(t) ? 'escola' : /práxis|circuito|coorden/i.test(t) ? 'praxis_motor' : /encaminh|queixa/i.test(t) ? 'queixa_encaminhamento' : /gesta|marcos|histór/i.test(t) ? 'historico' : 'outro');
+      let inConcl = false;
+      const items = []; const conclusions = []; const scores = []; const other = [];
+      for (const l of lines) {
+        if (/^\d*\.?\s*CONCLUS|CONSIDERA/i.test(l.t)) { inConcl = true; continue; }
+        if (/^\d+\.\s+\p{Lu}/u.test(l.t) && l.t === l.t.toUpperCase()) { inConcl = false; continue; }
+        const sm = l.t.match(/(escore|pontuação|percentil)[^0-9]*(\d+)/i);
+        if (sm) scores.push({ instrument: 'Perfil Sensorial 2', measure: sm[1], value: sm[2], classification: '', start_line: l.n, end_line: l.n });
+        const nm = l.t.match(/^Nome:\s*(?![\s[])(.+)$/);
+        if (nm) other.push(`O documento cita outra criança: ${nm[1]}`);
+        if (l.t.length < 25 || l.t === l.t.toUpperCase()) continue;
+        if (inConcl) conclusions.push({ text: l.t, quote: l.t, start_line: l.n, end_line: l.n });
+        items.push({ domain: dom(l.t), statement: l.t.replace(/^(Nome|Data)[^:]*:\s*/, ''), quote: l.t, start_line: l.n, end_line: l.n, basis: /relat|família|mãe/i.test(l.t) ? 'relato_familia' : 'observacao', date_ref: '', importance: /seletiv|insegur|TEA/i.test(l.t) ? 'essencial' : 'relevante' });
+      }
+      items.push({ domain: 'outro', statement: 'Informação inventada', quote: 'trecho que não existe no documento', start_line: 1, end_line: 1, basis: 'observacao', date_ref: '', importance: 'relevante' });
+      scores.push({ instrument: 'SPM-2', measure: 'total', value: '999', classification: 'definitivo', start_line: 1, end_line: 1 });
+      const dl = lines.find((l) => /data da (re)?avalia/i.test(l.t));
+      const dm = dl && dl.t.match(/(\d{2})\/(\d{2})\/(\d{4})/);
+      return { document_type: /REAVALIA/i.test(doc) ? 'Reavaliação de terapia ocupacional' : /ESCOLA/i.test(doc) ? 'Relatório escolar' : 'Avaliação de terapia ocupacional', author_role: 'Terapeuta ocupacional',
+        document_date: dm ? `${dm[3]}-${dm[2]}-${dm[1]}` : '', document_date_line: dl ? dl.n : 0, period: '', summary: 'Documento com achados sensoriais e funcionais.',
+        items, scores, conclusions, unreadable: [], other_child_signals: other };
+    }
+    if (task === 'consolidate') {
+      const docs = [...text.matchAll(/^## (D\d+) — ([^\n]+)$/gm)].map((m) => ({ code: m[1], head: m[2] }));
+      const codes = [...text.matchAll(/^(D\d+\.i\d+) \[([^|\]]+)/gm)].map((m) => ({ code: m[1], dom: m[2].trim() }));
+      const ess = [...text.matchAll(/^(D\d+\.i\d+) \[[^\]]*essencial\] ([^\n—]+)/gm)].map((m) => ({ item: m[2].trim(), evidence: [m[1]] }));
+      return {
+        overview: 'Criança com achados sensoriais acompanhados ao longo dos documentos.',
+        timeline: docs.map((d) => ({ date: (d.head.match(/de (\d{2}\/\d{2}\/\d{4})/) || [])[1] || '', doc: d.code, event: d.head })),
+        themes: [{ domain: 'sensorial_tatil', synthesis: 'Reações a texturas registradas nos documentos.', evidence: codes.slice(0, 4).map((c) => c.code).concat(['D99.i1']), status: docs.length > 1 ? 'evolucao' : 'documento_unico', chronology: 'Menor reatividade na reavaliação.' }],
+        repeated: docs.length > 1 ? [{ description: 'Encaminhamento pela neuropediatra.', evidence: docs.map((d) => `${d.code}.i1`) }] : [],
+        complementary: [{ description: 'Escola complementa dados de participação.', evidence: codes.slice(-2).map((c) => c.code) }],
+        divergences: docs.length > 1 ? [{ description: 'Alimentação', evidence: [`${docs[0].code}.i1`, `${docs[1].code}.i1`], detail: 'Um documento relata seletividade e outro não.', possible_reason: '', question_for_therapist: 'A seletividade alimentar persiste?' }] : [],
+        essential: ess.slice(0, 6), gaps: [{ area: 'Instrumentos padronizados', why: 'Nenhum resultado completo registrado.' }], attribution_warnings: [],
+      };
+    }
     if (task === 'import.transcribe') {
       return { lines: ['RELATÓRIO DE AVALIAÇÃO', 'Nome: Teste Transcrito', 'Data da avaliação: 01/02/2024', '1. CONCLUSÃO', 'Texto transcrito da imagem.'], illegible: [], notes: '' };
     }

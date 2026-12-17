@@ -129,18 +129,25 @@ export function matchPatients(patients, text, local) {
 }
 
 // Troca nomes da criança e responsáveis e a data de nascimento por marcadores.
-export function buildPseudo({ childNames = [], guardianNames = [], birthDates = [], school = '' }) {
-  const rules = [];
-  const addName = (full, token) => {
+export function buildPseudo({ childNames = [], guardianNames = [], birthDates = [], school = '', others = [] }) {
+  // Nomes completos de todos primeiro; depois partes (sobrenome compartilhado fica com a criança, sem "comer" o nome da mãe).
+  const fulls = [];
+  const parts = [];
+  const childParts = new Set();
+  const add = (full, token, isChild) => {
     const f = String(full || '').trim();
     if (f.length < 3) return;
-    rules.push([new RegExp(`(?<![\\p{L}])${esc(f)}(?![\\p{L}])`, 'giu'), token]);
-    for (const part of f.split(/\s+/).filter((w) => w.length >= 3 && !STOP.has(w.toLowerCase())).sort((a, b) => b.length - a.length)) {
-      rules.push([new RegExp(`(?<![\\p{L}])${esc(part)}(?![\\p{L}])`, 'giu'), token]);
+    fulls.push([new RegExp(`(?<![\\p{L}])${esc(f)}(?![\\p{L}])`, 'giu'), token, f.length]);
+    for (const part of f.split(/\s+/).filter((w) => w.length >= 3 && !STOP.has(w.toLowerCase()))) {
+      if (isChild) childParts.add(part.toLowerCase());
+      else if (childParts.has(part.toLowerCase())) continue;
+      parts.push([new RegExp(`(?<![\\p{L}])${esc(part)}(?![\\p{L}])`, 'giu'), token, part.length]);
     }
   };
-  childNames.forEach((n) => addName(n, '[CRIANÇA]'));
-  guardianNames.forEach((n, i) => addName(n, `[RESPONSÁVEL ${i + 1}]`));
+  childNames.forEach((n) => add(n, '[CRIANÇA]', true));
+  guardianNames.forEach((n, i) => add(n, `[RESPONSÁVEL ${i + 1}]`, false));
+  others.forEach(([n, token]) => add(n, token, false));
+  const rules = [...fulls.sort((a, b) => b[2] - a[2]), ...parts.sort((a, b) => b[2] - a[2])].map(([re, tok]) => [re, tok]);
   if (school && school.trim().length >= 4) rules.push([new RegExp(esc(school.trim()), 'gi'), '[ESCOLA]']);
   const dateRules = [];
   for (const iso of birthDates.filter(Boolean)) {

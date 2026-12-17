@@ -84,7 +84,7 @@ function sliceLines(lines, s, e) {
 }
 
 // Confere um trecho citado pela IA contra o texto original e devolve o trecho original correspondente.
-function verifyExcerpt(lines, encLines, s, e, excerpt) {
+export function verifyExcerpt(lines, encLines, s, e, excerpt) {
   const a = Math.max(1, Math.min(s || 1, lines.length)), b = Math.max(a, Math.min(e || a, lines.length));
   const orig = ws(lines.slice(a - 1, b).join(' '));
   const enc = ws(encLines.slice(a - 1, b).join(' '));
@@ -96,6 +96,32 @@ function verifyExcerpt(lines, encLines, s, e, excerpt) {
   const pattern = ex.split(/\[[A-ZÇÃÁÉÍÓÚÊ ]+\d*\]/).map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('(.{1,80}?)');
   const m = orig.match(new RegExp(pattern));
   return m ? m[0] : null;
+}
+
+
+// Extração do texto (local) com a leitura avançada opcional pela IA quando a leitura de imagem sai fraca.
+export async function extractWithVision(userId, file, { allowVision = false, aiReady = false } = {}) {
+  let ex = await extractDocument(file.buffer, file.filename, file.mime);
+  const warnings = [];
+  // Leitura avançada pela IA: somente se a terapeuta autorizou neste envio e a leitura local foi fraca.
+  const weak = ex.chars < 40 || (ex.method === 'ocr' && (ex.ocrConfidence ?? 100) < 60);
+  if (weak && allowVision && aiReady && ['image', 'pdf'].includes(ex.type)) {
+    const blocks = ex.type === 'pdf'
+      ? [{ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: file.buffer.toString('base64') } }]
+      : [{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: (await normalizeImage(file.buffer, { maxSide: 2000 }).then((b) => import('sharp').then((s) => s.default(b).jpeg({ quality: 82 }).toBuffer()))).toString('base64') } }];
+    const tr = await transcribeDocument({ userId, blocks });
+    ex = { ...ex, lines: tr.lines.map((l) => String(l).trimEnd()), method: 'ia_transcricao', chars: tr.lines.join('').replace(/\s/g, '').length };
+    ex.text = ex.lines.join('\n');
+    warnings.push({ level: 'alta', text: 'O texto foi transcrito pela IA a partir da imagem (leitura avançada). Compare com o documento original antes de salvar.' });
+    if (tr.illegible?.length) warnings.push({ level: 'alta', text: `Trechos ilegíveis: ${tr.illegible.slice(0, 5).join('; ')}` });
+    if (tr.notes) warnings.push({ level: 'media', text: `Leitura: ${tr.notes}` });
+  } else if (weak && ex.method === 'ocr') {
+    warnings.push({ level: 'alta', text: `A leitura da imagem teve baixa qualidade (confiança ${ex.ocrConfidence ?? 0}%). Confira o texto com atenção${aiReady ? ' ou reenvie marcando "Leitura avançada pela IA"' : ''}.` });
+  }
+  if (ex.chars < 40) throw new Error(ex.method === 'ocr' ? 'Não foi possível ler texto suficiente neste arquivo. Envie uma imagem mais nítida (boa luz, sem sombras, documento inteiro e reto) ou o arquivo original em Word/PDF.' : 'O arquivo não contém texto suficiente para importar.');
+  if (ex.method === 'ocr' && !weak) warnings.push({ level: 'media', text: `Texto lido de imagem por OCR (confiança média ${ex.ocrConfidence}%). Nomes, números e datas podem ter pequenos erros de leitura — confira com o original.` });
+
+  return { ex, warnings };
 }
 
 // ---------------- processamento em segundo plano ----------------
@@ -124,26 +150,7 @@ export async function processImport(userId, id) {
     const settings = await getSettings(userId);
     const file = await getFile(userId, imp.file_id);
     const aiReady = settings.ai.enabled && aiInfo().configured;
-    let ex = await extractDocument(file.buffer, file.filename, file.mime);
-    const warnings = [];
-    // Leitura avançada pela IA: somente se a terapeuta autorizou neste envio e a leitura local foi fraca.
-    const weak = ex.chars < 40 || (ex.method === 'ocr' && (ex.ocrConfidence ?? 100) < 60);
-    if (weak && imp.allowVision && aiReady && ['image', 'pdf'].includes(ex.type)) {
-      const blocks = ex.type === 'pdf'
-        ? [{ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: file.buffer.toString('base64') } }]
-        : [{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: (await normalizeImage(file.buffer, { maxSide: 2000 }).then((b) => import('sharp').then((s) => s.default(b).jpeg({ quality: 82 }).toBuffer()))).toString('base64') } }];
-      const tr = await transcribeDocument({ userId, blocks });
-      ex = { ...ex, lines: tr.lines.map((l) => String(l).trimEnd()), method: 'ia_transcricao', chars: tr.lines.join('').replace(/\s/g, '').length };
-      ex.text = ex.lines.join('\n');
-      warnings.push({ level: 'alta', text: 'O texto foi transcrito pela IA a partir da imagem (leitura avançada). Compare com o documento original antes de salvar.' });
-      if (tr.illegible?.length) warnings.push({ level: 'alta', text: `Trechos ilegíveis: ${tr.illegible.slice(0, 5).join('; ')}` });
-      if (tr.notes) warnings.push({ level: 'media', text: `Leitura: ${tr.notes}` });
-    } else if (weak && ex.method === 'ocr') {
-      warnings.push({ level: 'alta', text: `A leitura da imagem teve baixa qualidade (confiança ${ex.ocrConfidence ?? 0}%). Confira o texto com atenção${aiReady ? ' ou reenvie marcando "Leitura avançada pela IA"' : ''}.` });
-    }
-    if (ex.chars < 40) throw new Error(ex.method === 'ocr' ? 'Não foi possível ler texto suficiente neste arquivo. Envie uma imagem mais nítida (boa luz, sem sombras, documento inteiro e reto) ou o arquivo original em Word/PDF.' : 'O arquivo não contém texto suficiente para importar.');
-    if (ex.method === 'ocr' && !weak) warnings.push({ level: 'media', text: `Texto lido de imagem por OCR (confiança média ${ex.ocrConfidence}%). Nomes, números e datas podem ter pequenos erros de leitura — confira com o original.` });
-
+    const { ex, warnings } = await extractWithVision(userId, file, { allowVision: imp.allowVision, aiReady });
     const lines = ex.lines;
     const local = identifyLocally(lines);
     const patients = await allPatients(userId);

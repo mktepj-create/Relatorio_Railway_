@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { Pencil, Archive, ArchiveRestore, Trash2, FilePlus2, FileText, CalendarPlus, Target, GitCompare, FolderOpen, Clock, Sparkles, Plus, Upload, Download, Check, X, Wand2, ChevronDown } from 'lucide-react';
+import { Pencil, Archive, ArchiveRestore, Trash2, FilePlus2, FileText, CalendarPlus, Target, GitCompare, FolderOpen, Clock, Sparkles, Plus, Upload, Download, Check, X, Wand2, ChevronDown, Layers } from 'lucide-react';
 import { get, post, put, del, upload, download, fmtDate, fmtDateTime, todayISO } from '../api.js';
-import { kindLabel, STATUS_LABELS } from '@shared/schema.js';
+import { kindLabel, STATUS_LABELS, REPORT_KINDS } from '@shared/schema.js';
 import { Modal, Field, Empty, Skeleton, AutoTextarea, Chips, Spinner, useAction, useConfirm, useToast } from '../ui.jsx';
 import { PatientForm } from './Patients.jsx';
 import { NewReport } from './Reports.jsx';
@@ -17,6 +17,7 @@ export default function Patient() {
   const [tab, setTab] = useState(() => (location.hash.slice(1) || 'resumo'));
   const [edit, setEdit] = useState(false);
   const [newRep, setNewRep] = useState(false);
+  const [newCons, setNewCons] = useState(false);
   const [err, setErr] = useState(null);
   const nav = useNavigate();
   const toast = useToast();
@@ -54,13 +55,14 @@ export default function Patient() {
         </div>
         <div className="row">
           <button className="btn" onClick={() => setEdit(true)}><Pencil size={17} />Editar cadastro</button>
+          <button className="btn" onClick={() => setNewCons(true)}><Layers size={17} />Relatório consolidado</button>
           <Link className="btn" to={`/importar?crianca=${p.id}`}><Upload size={17} />Importar avaliação</Link>
           <button className="btn primary" onClick={() => setNewRep(true)}><FilePlus2 size={17} />Novo relatório</button>
         </div>
       </div>
       <div className="tabs" role="tablist">{TABS.map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={`tab ${tab === k ? 'on' : ''}`} onClick={() => setTab(k)}>{l}{k === 'relatorios' && <span className="count">{reports.length}</span>}</button>)}</div>
       {tab === 'resumo' && <Summary p={p} reports={reports} onArchive={archive} onDelete={remove} setTab={setTab} />}
-      {tab === 'relatorios' && <ReportsTab reports={reports} onNew={() => setNewRep(true)} patientId={p.id} />}
+      {tab === 'relatorios' && <ReportsTab reports={reports} onNew={() => setNewRep(true)} onConsolidated={() => setNewCons(true)} patientId={p.id} />}
       {tab === 'atendimentos' && <Attendances key={rev} p={p} />}
       {tab === 'plano' && <Goals key={rev} p={p} reports={reports} />}
       {tab === 'comparacoes' && <Comparisons p={p} reports={reports} />}
@@ -68,6 +70,7 @@ export default function Patient() {
       {tab === 'historico' && <Timeline key={rev} p={p} />}
       {edit && <PatientForm patient={p} onClose={() => setEdit(false)} onSaved={(x) => setP(x)} />}
       {newRep && <NewReport patientId={p.id} onClose={() => setNewRep(false)} />}
+      {newCons && <NewConsolidated patient={p} onClose={() => setNewCons(false)} />}
     </>
   );
 }
@@ -114,14 +117,14 @@ function Summary({ p, reports, onArchive, onDelete, setTab }) {
   );
 }
 
-function ReportsTab({ reports, onNew, patientId }) {
+function ReportsTab({ reports, onNew, onConsolidated, patientId }) {
   return (
     <section className="card">
-      <div className="card-head"><h2>Relatórios e avaliações</h2><div className="row"><Link className="btn sm" to={`/importar?crianca=${patientId}`}><Upload size={16} />Importar</Link><button className="btn primary sm" onClick={onNew}><FilePlus2 size={16} />Novo</button></div></div>
+      <div className="card-head"><h2>Relatórios e avaliações</h2><div className="row"><button className="btn sm" onClick={onConsolidated}><Layers size={16} />Consolidado</button><Link className="btn sm" to={`/importar?crianca=${patientId}`}><Upload size={16} />Importar</Link><button className="btn primary sm" onClick={onNew}><FilePlus2 size={16} />Novo</button></div></div>
       {reports.length ? <div className="list">{reports.map((r) => (
         <Link key={r.id} to={`/relatorios/${r.id}`} className="list-item"><FileText size={20} className="muted" />
           <div className="grow"><div className="title">{kindLabel(r.kind)} — {fmtDate(r.assessment_date)}</div><small>{r.approved_at ? `aprovado em ${fmtDate(r.approved_at)}` : `editado ${fmtDateTime(r.updated_at)}`}</small></div>
-          {r.imported && <span className="badge hide-mobile">importado</span>}<span className={`badge ${r.status}`}>{STATUS_LABELS[r.status]}</span></Link>
+          {r.imported && <span className="badge hide-mobile">importado</span>}{r.consolidated && <span className="badge pri hide-mobile">consolidado</span>}<span className={`badge ${r.status}`}>{STATUS_LABELS[r.status]}</span></Link>
       ))}</div> : <Empty icon={FileText} title="Nenhum relatório"><div className="row"><button className="btn primary sm" onClick={onNew}>Iniciar avaliação</button><Link className="btn sm" to={`/importar?crianca=${patientId}`}>Importar avaliação já realizada</Link></div></Empty>}
     </section>
   );
@@ -417,5 +420,30 @@ function Timeline({ p }) {
         return <div key={`${i.type}-${i.id}`} className={`tl-item ${i.type}`}>{i.type === 'report' ? <Link to={`/relatorios/${i.id}`} style={{ color: 'inherit', textDecoration: 'none' }}>{inner}</Link> : inner}</div>;
       })}</div> : <Empty icon={Clock} title="Nada registrado ainda" />}
     </section>
+  );
+}
+
+// ---------------- Relatório consolidado (vários documentos → um relatório) ----------------
+function NewConsolidated({ patient, onClose }) {
+  const nav = useNavigate();
+  const [templates, setTemplates] = useState([]);
+  const [f, setF] = useState({ kind: 'avaliacao_inicial', template_id: '', assessment_date: todayISO() });
+  const [busy, run] = useAction();
+  useEffect(() => { get('/templates').then((t) => { const ready = t.filter((x) => x.status === 'pronto'); setTemplates(ready); const d = ready.find((x) => x.is_default) || ready[0]; if (d) setF((x) => ({ ...x, template_id: d.id, kind: d.kind })); }).catch(() => {}); }, []);
+  const create = () => run('c', async () => { const r = await post('/reports/consolidated', { patient_id: patient.id, ...f, template_id: f.template_id || null }); nav(`/relatorios/${r.id}`); });
+  return (
+    <Modal title="Relatório consolidado" onClose={onClose} footer={<><button className="btn ghost" onClick={onClose}>Cancelar</button><button className="btn primary" disabled={!!busy} onClick={create}>{busy ? <Spinner /> : 'Criar e enviar documentos'}</button></>}>
+      <p className="ink2">Envie todos os documentos e avaliações de <b>{patient.name || patient.identifier}</b>. A IA lê cada um por inteiro, cruza as informações, você complementa o que faltar e recebe um único relatório no seu modelo, para revisar e editar livremente.</p>
+      <Field label="Modelo de relatório" hint={templates.length ? 'O relatório segue a estrutura, a linguagem e o padrão de escrita deste modelo.' : 'Nenhum modelo cadastrado: será usada a estrutura padrão. Cadastre seu modelo em "Modelos de relatório" para o resultado seguir o seu padrão.'}>
+        <select className="input" value={f.template_id} onChange={(e) => { const t = templates.find((x) => x.id === e.target.value); setF({ ...f, template_id: e.target.value, kind: t?.kind || f.kind }); }}>
+          <option value="">Estrutura padrão do sistema</option>
+          {templates.map((t) => <option key={t.id} value={t.id}>{t.name} ({kindLabel(t.kind)})</option>)}
+        </select>
+      </Field>
+      <div className="grid2">
+        <Field label="Tipo de documento"><select className="input" value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}>{REPORT_KINDS.map((k) => <option key={k.v} value={k.v}>{k.l}</option>)}</select></Field>
+        <Field label="Data do relatório"><input className="input" type="date" value={f.assessment_date} onChange={(e) => setF({ ...f, assessment_date: e.target.value })} /></Field>
+      </div>
+    </Modal>
   );
 }
