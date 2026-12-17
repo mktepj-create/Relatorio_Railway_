@@ -66,7 +66,7 @@ function ImportList() {
   return (
     <>
       <div className="page-head">
-        <div><h1>Importar avaliações</h1><p>Traga avaliações que você já realizou (PDF, Word, fotos ou digitalizações). Você revisa tudo antes de salvar.</p></div>
+        <div><h1>Importar avaliações</h1><p>Traga avaliações que você já realizou (PDF, Word, fotos ou digitalizações), inclusive os questionários antigos preenchidos no próprio formulário: as respostas marcadas nos campos são lidas e ligadas a cada pergunta. Você revisa tudo antes de salvar, e o que for salvo entra no relatório final da criança.</p></div>
       </div>
       <div className="banner ai stack-sm" style={{ marginBottom: 16, alignItems: 'center' }}>
         <span style={{ flex: 1 }}><b>Quer um único relatório com todos os documentos de uma criança?</b> Use o relatório final: a criança é identificada pelos documentos e, se ainda não tiver cadastro, é cadastrada automaticamente.</span>

@@ -297,4 +297,25 @@ await step('9. Revisão da terapeuta (correção separada) e exportação final'
   assert.match(respTxt, /Correção da terapeuta: Frequentemente \(3\) \(motivo: Mãe corrigiu por telefone\)/);
 });
 
+await step('Avaliação antiga preenchida no formulário: importação lê as respostas dos campos e liga às perguntas', async () => {
+  const doc = await PDFDocument.load(S.pdfBuf);
+  const f = doc.getForm();
+  f.getTextField('crianca_nome').setText('Helena Souza Prado');
+  f.getRadioGroup('item_1').select('3');
+  f.getRadioGroup('item_3').select('1');
+  f.getTextField('com_1').setText('Evita festas barulhentas.');
+  const buf = Buffer.from(await doc.save());
+  const fd = new FormData();
+  fd.append('files', new Blob([buf], { type: 'application/pdf' }), 'avaliacao_antiga_helena.pdf');
+  const up = ok(await api('POST', '/api/imports', undefined, { form: fd }), 201);
+  let imp;
+  for (let i = 0; i < 160; i++) { imp = ok(await api('GET', `/api/imports/${up[0].id}`)); if (imp.status !== 'processando') break; await wait(250); }
+  const text = imp.lines.join('\n');
+  assert.match(text, /RESPOSTAS PREENCHIDAS NO FORMULÁRIO — Rotina Sensorial \(cuidador\)/);
+  assert.match(text, /1\. Tapa os ouvidos com barulhos altos, como liquidificador\. → Frequentemente \(3\)/);
+  assert.match(text, /3\. Recusa alimentos com texturas misturadas\. → Nunca \(1\)/);
+  assert.match(text, /Comentários: → Evita festas barulhentas\./);
+  assert.ok(!/Procura balançar o corpo quando está sentada\. →/.test(text), 'item sem resposta não aparece como respondido');
+});
+
 console.log(`\n${passed} etapas OK`);

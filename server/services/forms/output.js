@@ -126,7 +126,7 @@ export function fieldValuesFor(version, answers, prefill = null) {
 }
 
 // Resposta "lida de volta" do arquivo para cada pergunta (mesma regra no sentido inverso).
-function answerFromFile(b, fileValues) {
+export function answerFromFile(b, fileValues) {
   const k = b.binding?.kind;
   if (k === 'radio') return fileValues[b.binding.field] ?? null;
   if (k === 'checkbox') return !!fileValues[b.binding.field];
@@ -141,7 +141,7 @@ export function displayAnswer(b, v) {
   if (isEmpty(v) && v !== false) return '';
   if (b.answer_type === 'data') return fmtDate(v);
   if (Array.isArray(v)) return v.map((x) => b.options.find((o) => o.value === x)?.label || x).join('; ');
-  if (b.options?.length) { const o = b.options.find((x) => x.value === String(v)); if (o) return o.label && o.label !== o.value ? `${o.label} (${o.value})` : o.value; }
+  if (b.options?.length) { const o = b.options.find((x) => x.value === String(v)); if (o) return o.label && o.label !== o.value ? (o.value.length <= 3 ? `${o.label} (${o.value})` : o.label) : o.value; }
   if (typeof v === 'boolean') return v ? 'Sim' : 'Não';
   return String(v);
 }

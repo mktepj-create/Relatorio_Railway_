@@ -6,6 +6,7 @@ import { log } from '../lib/http.js';
 import { getFile, mapPatient, getTemplate } from './repo.js';
 import { getSettings } from './settings.js';
 import { extractDocument, textFingerprint, shingles, similarity, normalizeForCompare } from './importExtract.js';
+import { formAnswersText } from './forms/formAnswers.js';
 import { identifyLocally, matchPatients, buildPseudo, findDates } from './importIdentify.js';
 import { normalizeImage, pdfPagesAsPng } from './ocr.js';
 import { analyzeImport, transcribeDocument } from '../ai/tasks.js';
@@ -117,6 +118,15 @@ export async function extractWithVision(userId, file, { allowVision = false, aiR
     if (tr.notes) warnings.push({ level: 'media', text: `Leitura: ${tr.notes}` });
   } else if (weak && ex.method === 'ocr') {
     warnings.push({ level: 'alta', text: `A leitura da imagem teve baixa qualidade (confiança ${ex.ocrConfidence ?? 0}%). Confira o texto com atenção${aiReady ? ' ou reenvie marcando "Leitura avançada pela IA"' : ''}.` });
+  }
+  // Avaliação antiga preenchida no próprio formulário: as respostas estão nos campos, não no texto da página.
+  const fa = await formAnswersText(userId, file.buffer, ex.type).catch(() => null);
+  if (fa) {
+    ex = { ...ex, lines: [...ex.lines, '', ...fa.lines] };
+    ex.text = ex.lines.join('\n');
+    ex.chars = ex.text.replace(/\s/g, '').length;
+    ex.formAnswers = { matched: fa.matched, answers: fa.answers };
+    warnings.push({ level: 'media', text: fa.matched ? `${fa.answers} resposta(s) lidas dos campos preenchidos do formulário e associadas às perguntas de "${fa.matched}".` : `${fa.answers} campo(s) preenchido(s) lidos do formulário (sem modelo correspondente na biblioteca: aparecem pelo nome do campo).` });
   }
   if (ex.chars < 40) throw new Error(ex.method === 'ocr' ? 'Não foi possível ler texto suficiente neste arquivo. Envie uma imagem mais nítida (boa luz, sem sombras, documento inteiro e reto) ou o arquivo original em Word/PDF.' : 'O arquivo não contém texto suficiente para importar.');
   if (ex.method === 'ocr' && !weak) warnings.push({ level: 'media', text: `Texto lido de imagem por OCR (confiança média ${ex.ocrConfidence}%). Nomes, números e datas podem ter pequenos erros de leitura — confira com o original.` });
