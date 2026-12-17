@@ -5,6 +5,7 @@ import App from './App.jsx';
 import { ToastProvider, ConfirmProvider } from './ui.jsx';
 import { reportClientError } from './api.js';
 import './styles.css';
+import './design.css';
 
 // Depois de uma atualização publicada, telas abertas podem pedir arquivos da versão antiga: recarrega uma vez.
 window.addEventListener('vite:preloadError', (e) => {

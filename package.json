@@ -14,6 +14,7 @@
   "license": "ISC",
   "dependencies": {
     "@anthropic-ai/sdk": "^1.18.0",
+    "@fontsource-variable/inter": "^5.3.2",
     "@xmldom/xmldom": "^0.9.12",
     "bcryptjs": "^3.0.3",
     "cookie-parser": "^1.4.7",
